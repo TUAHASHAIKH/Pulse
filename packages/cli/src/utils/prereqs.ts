@@ -1,6 +1,6 @@
 /**
  * Pulse CLI — System Prerequisite Checks
- *
+ *To validate that the system has all the necessary dependencies and configurations to run Pulse, this module provides a set of checks. It ensures that Python 3.11+, Docker (optional), required ports, and configuration files are present and accessible.
  * Validates that everything needed to run Pulse is available
  * before attempting to start. Provides clear, actionable errors.
  */
