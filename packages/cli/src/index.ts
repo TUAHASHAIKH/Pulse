@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 
+// Starting the Pulse CLI from the command line. This file is the entry point for the Pulse CLI application, which provides various commands for managing code reviews and related tasks. The CLI is built using the Commander.js library, which simplifies the creation of command-line interfaces in Node.js.
+
+
 /**
  * Pulse CLI — Entry Point
  *
  * The single command that makes Pulse a developer tool:
  *
- *   pulse start    → boots orchestrator + dashboard
+ *   pulse start    → boots orchestrator and dashboard
  *   pulse init     → interactive setup wizard
  *   pulse review   → trigger a review from the terminal
  *   pulse review --push → pre-push gate (auto-start, dashboard, confirm)
