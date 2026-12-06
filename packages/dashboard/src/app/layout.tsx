@@ -1,3 +1,6 @@
+// layout.tsx
+// The root layout of the dashboard app, which wraps all pages and components. It sets up global styles, fonts, and metadata for the application.
+
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Press_Start_2P } from "next/font/google";
 import "./globals.css";
