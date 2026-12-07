@@ -3,6 +3,7 @@
  *
  * Bundles the orchestrator and dashboard into the CLI package
  * so that `npm publish` creates a self-contained package.
+ * Following is the script's workflow:
  *
  * This script:
  *   1. Builds the dashboard (next build → standalone output)
