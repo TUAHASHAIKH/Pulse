@@ -83,3 +83,41 @@ def put(key: str, data: dict[str, Any]) -> None:
         os.replace(tmp, path)
     except OSError as e:
         logger.debug(f"Could not write LLM cache entry: {e}")
+
+
+def stats() -> dict[str, int]:
+    """Number of cached replies and their total size on disk."""
+    root = _cache_dir()
+    files = list(root.rglob("*.json")) if root and root.is_dir() else []
+    size = 0
+    for f in files:
+        try:
+            size += f.stat().st_size
+        except OSError:
+            pass
+    return {"entries": len(files), "bytes": size}
+
+
+def clear() -> dict[str, int]:
+    """Delete every cached reply. Returns what was removed."""
+    root = _cache_dir()
+    removed = {"entries": 0, "bytes": 0}
+    if not root or not root.is_dir():
+        return removed
+    for f in root.rglob("*"):
+        if f.is_file() and f.suffix in {".json", ".tmp"}:
+            try:
+                size = f.stat().st_size
+                f.unlink()
+                if f.suffix == ".json":
+                    removed["entries"] += 1
+                removed["bytes"] += size
+            except OSError:
+                pass
+    for d in sorted((d for d in root.rglob("*") if d.is_dir()), reverse=True):
+        try:
+            d.rmdir()  # only removes folders that are now empty
+        except OSError:
+            pass
+    logger.info(f"LLM cache cleared: {removed['entries']} entries")
+    return removed
