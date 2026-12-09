@@ -101,3 +101,52 @@ def test_secrets_never_reach_the_provider(monkeypatch):
     resp = asyncio.run(client.call("sys", f'+AWS_KEY = "{key}"\n'))
     assert key not in sent[0] and "<REDACTED_SECRET_1>" in sent[0]
     assert key in resp.parsed_json["findings"][0]["evidence"]
+
+
+def test_cache_serves_repeat_calls_and_stores_no_secrets(monkeypatch, tmp_path):
+    from app.config import settings
+    from app.integrations import llm_cache
+    from app.integrations.llm_client import LLMClient
+
+    monkeypatch.setenv("PULSE_LLM_CACHE", "1")
+    monkeypatch.setattr(llm_cache, "_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(settings, "llm_api_key", "test")
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    client = LLMClient()
+    calls = []
+    key = "AKIA" + "Z7Q4" * 4
+
+    async def fake_groq(system_prompt, user_message, *args, **kwargs):
+        calls.append(user_message)
+        return _response({"findings": [{"evidence": user_message.strip()}]})
+
+    monkeypatch.setattr(client, "_call_groq", fake_groq)
+    msg = f'+AWS_KEY = "{key}"\n'
+    first = asyncio.run(client.call("sys", msg))
+    second = asyncio.run(client.call("sys", msg))
+    third = asyncio.run(client.call("sys", msg + "+changed = 1\n"))
+
+    assert len(calls) == 2                       # 2nd served from cache, 3rd is new code
+    assert second.cached and not first.cached
+    assert key in second.parsed_json["findings"][0]["evidence"]   # restored for the caller
+    on_disk = "".join(p.read_text(encoding="utf-8") for p in tmp_path.rglob("*.json"))
+    assert key not in on_disk and "<REDACTED_SECRET_1>" in on_disk
+
+
+def test_unusable_replies_are_not_cached(monkeypatch, tmp_path):
+    from app.config import settings
+    from app.integrations import llm_cache
+    from app.integrations.llm_client import LLMClient
+
+    monkeypatch.setenv("PULSE_LLM_CACHE", "1")
+    monkeypatch.setattr(llm_cache, "_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(settings, "llm_api_key", "test")
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    client = LLMClient()
+
+    async def fake_groq(*args, **kwargs):
+        return _response(None)
+
+    monkeypatch.setattr(client, "_call_groq", fake_groq)
+    asyncio.run(client.call("sys", "+x = 1\n"))
+    assert not list(tmp_path.rglob("*.json"))

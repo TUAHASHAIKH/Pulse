@@ -28,6 +28,7 @@ import time
 from typing import Any, Optional, cast
 
 from app.config import settings
+from app.integrations import llm_cache
 from app.models.agent_models import TokenUsage
 from app.settings_store import get_setting
 from app.static_analysis.secrets_scanner import redact_secrets, restore_secrets
@@ -76,6 +77,7 @@ class LLMResponse:
         model: str,
         duration_seconds: float,
         truncated: bool = False,
+        cached: bool = False,
     ):
         self.content = content
         self.parsed_json = parsed_json
@@ -84,6 +86,8 @@ class LLMResponse:
         self.duration_seconds = duration_seconds
         # True when the model stopped because it hit max_tokens
         self.truncated = truncated
+        # True when served from the on-disk cache (no API call made)
+        self.cached = cached
 
 
 class LLMClient:
@@ -186,9 +190,35 @@ class LLMClient:
             if mapping:
                 logger.info(f"Redacted {len(mapping)} secret(s) before sending to {provider}")
 
-        response = await self._call_with_retries(
-            provider, system_prompt, user_message, model, temperature, max_tokens
-        )
+        use_cache = llm_cache.cache_enabled()
+        key = llm_cache.make_key(
+            provider=provider, model=model, temperature=temperature, max_tokens=max_tokens,
+            system=system_prompt, user=user_message,
+        ) if use_cache else ""
+        hit = llm_cache.get(key) if use_cache else None
+
+        if hit is not None:
+            logger.info(f"LLM cache hit ({provider}/{model}) — no API call")
+            response = LLMResponse(
+                content=hit.get("content", ""),
+                parsed_json=hit.get("parsed_json"),
+                token_usage=TokenUsage(model=model),  # nothing spent this time
+                model=hit.get("model", model),
+                duration_seconds=0.0,
+                cached=True,
+            )
+        else:
+            response = await self._call_with_retries(
+                provider, system_prompt, user_message, model, temperature, max_tokens
+            )
+            # Only cache usable replies; still redacted at this point, so no secrets on disk
+            if use_cache and response.parsed_json is not None and not response.truncated:
+                llm_cache.put(key, {
+                    "content": response.content,
+                    "parsed_json": response.parsed_json,
+                    "model": response.model,
+                    "created": time.time(),
+                })
         if mapping:
             response.content = restore_secrets(response.content, mapping)
             response.parsed_json = restore_secrets(response.parsed_json, mapping)

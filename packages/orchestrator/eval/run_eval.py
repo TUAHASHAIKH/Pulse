@@ -26,6 +26,7 @@ import asyncio
 import difflib
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -374,7 +375,11 @@ def main() -> None:
                         help="run every case N times and sum the counts (LLM output varies)")
     parser.add_argument("--no-static", action="store_true",
                         help="disable the static-analysis stage (to measure what it adds)")
+    parser.add_argument("--use-cache", action="store_true",
+                        help="allow cached LLM replies (off by default so repeats measure real variation)")
     args = parser.parse_args()
+    if not args.use_cache:
+        os.environ["PULSE_LLM_CACHE"] = "0"
     # Windows consoles default to cp1252 and choke on arrows/dashes in output
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):

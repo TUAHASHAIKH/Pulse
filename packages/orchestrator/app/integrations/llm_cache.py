@@ -1,0 +1,85 @@
+"""
+Pulse Orchestrator — LLM response cache
+
+Re-reviewing an unchanged diff (a re-tried push, `pulse review` twice) should be
+instant and free. Responses are cached on disk per project:
+
+    .pulse/cache/llm/<aa>/<sha256>.json
+
+Key = sha256(provider, model, temperature, max_tokens, system prompt, user message).
+The user message is already secret-redacted when it reaches the cache, so no
+credentials are written to disk. Any change to the code, prompt or model is a
+cache miss. Truncated or unparseable replies are never cached.
+
+Controls:
+  settings.json  "llm_cache": true, "llm_cache_days": 7
+  env            PULSE_LLM_CACHE=0 disables it (the eval harness does this)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from app.utils.logger import setup_logger
+
+logger = setup_logger("pulse.llm.cache")
+
+CACHE_VERSION = 1
+
+
+def cache_enabled() -> bool:
+    if os.environ.get("PULSE_LLM_CACHE", "").strip().lower() in {"0", "false", "no", "off"}:
+        return False
+    from app.settings_store import get_setting
+    return bool(get_setting("llm_cache", True))
+
+
+def _cache_dir() -> Optional[Path]:
+    try:
+        from app.settings_store import _get_settings_path
+        return _get_settings_path().parent / "cache" / "llm"
+    except Exception:
+        return None
+
+
+def make_key(**parts: Any) -> str:
+    blob = json.dumps({"v": CACHE_VERSION, **parts}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _path(key: str) -> Optional[Path]:
+    root = _cache_dir()
+    return root / key[:2] / f"{key}.json" if root else None
+
+
+def get(key: str) -> Optional[dict[str, Any]]:
+    path = _path(key)
+    if not path or not path.is_file():
+        return None
+    from app.settings_store import get_setting
+    max_age = float(get_setting("llm_cache_days", 7)) * 86400
+    try:
+        if time.time() - path.stat().st_mtime > max_age:
+            path.unlink(missing_ok=True)
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def put(key: str, data: dict[str, Any]) -> None:
+    path = _path(key)
+    if not path:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as e:
+        logger.debug(f"Could not write LLM cache entry: {e}")
