@@ -384,7 +384,7 @@ async def apply_fix_locally(request: FixApplicationRequest):
         )
 
     repair_results = review.get("repair_results", [])
-    matching = [r for r in repair_results if r.finding_index == request.finding_index]
+    matching = [r for r in repair_results if r.covers(request.finding_index)]
     if not matching:
         return FixApplicationResponse(
             success=False, method="local",
@@ -411,7 +411,7 @@ async def post_fix_as_comment(request: FixApplicationRequest):
         )
 
     repair_results = review.get("repair_results", [])
-    matching = [r for r in repair_results if r.finding_index == request.finding_index]
+    matching = [r for r in repair_results if r.covers(request.finding_index)]
     if not matching:
         return FixApplicationResponse(
             success=False, method="pr_comment",
@@ -451,7 +451,7 @@ async def commit_fix_to_branch(request: FixApplicationRequest):
         )
 
     repair_results = review.get("repair_results", [])
-    matching = [r for r in repair_results if r.finding_index == request.finding_index]
+    matching = [r for r in repair_results if r.covers(request.finding_index)]
     if not matching:
         return FixApplicationResponse(
             success=False, method="branch",

@@ -18,6 +18,7 @@ from app.graph.state import ReviewState
 from app.agents import architect_agent, security_agent, performance_agent, code_quality_agent
 from app.agents.dedup import deduplicate_findings
 from app.agents.repair_runner import run_repair
+from app.agents.repair_planner import plan_repairs
 from app.context.context_builder import build_review_context
 from app.context.diff_parser import ParsedDiff
 from app.config import get_project_root
@@ -193,24 +194,31 @@ async def repair_node(state: ReviewState):
         })
         return {"repair_results": []}
 
-    # Each repair uses its own sandbox container, so they can run side by side.
+    # Findings whose fixes would touch the same code are repaired together with
+    # one patch, so the patches never conflict when applied (repair_planner).
+    groups = plan_repairs(target_findings, project_root)
+    if len(groups) < len(target_findings):
+        logger.info(f"Repair planner: {len(target_findings)} finding(s) → {len(groups)} patch(es)")
+
+    # Each group uses its own sandbox container, so they can run side by side.
     concurrency = max(1, int(get_setting("repair_concurrency", 2)))
     sem = asyncio.Semaphore(concurrency)
 
-    async def repair_one(finding, idx):
+    async def repair_group(group):
         async with sem:
-            logger.info(f"Attempting repair for finding: '{finding.title}' in {finding.file}")
+            (idx, finding), *related = group.items
+            logger.info(f"Attempting repair for: '{group.title}' in {group.file}")
             return await run_repair(
                 finding=finding,
                 finding_index=idx,
                 diff=diff,
                 changed_files=changed_files,
                 project_path=project_root,
+                related=related,
             )
 
-    repair_results = list(await asyncio.gather(
-        *(repair_one(finding, idx) for finding, idx in target_findings)
-    ))
+    repair_results = list(await asyncio.gather(*(repair_group(g) for g in groups)))
+    repair_results.sort(key=lambda r: r.finding_index)
 
     duration = time.time() - start_time
     await emit_event("agent_completed", {
