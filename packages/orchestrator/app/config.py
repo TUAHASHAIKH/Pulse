@@ -16,6 +16,8 @@ everything through a friendly interactive wizard.
 import json
 import os
 from pathlib import Path
+
+_PACKAGE_ENV = Path(__file__).resolve().parent.parent / ".env"
 from typing import Any, Optional
 
 from pydantic_settings import BaseSettings
@@ -169,8 +171,11 @@ class Settings(BaseSettings):
         description="Where the config was loaded from (for logging)"
     )
 
+    # The orchestrator's own .env (packages/orchestrator/.env), then one in the
+    # current folder, which wins. Reading only ".env" meant starting the
+    # server from another folder silently lost the LLM key.
     model_config = {
-        "env_file": ".env",
+        "env_file": (str(_PACKAGE_ENV), ".env"),
         "env_file_encoding": "utf-8",
         "case_sensitive": False,
     }
@@ -183,7 +188,7 @@ settings = Settings()
 # Tag the config source for the startup banner
 if _pulse_config:
     settings.config_source = f".pulse/config.json ({_pulse_config.get('_project_root', 'unknown')})"
-elif os.path.exists(".env"):
+elif os.path.exists(".env") or _PACKAGE_ENV.exists():
     settings.config_source = ".env file"
 else:
     settings.config_source = "defaults + environment variables"
