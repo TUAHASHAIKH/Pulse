@@ -59,7 +59,7 @@ export default function Dashboard() {
             }}
           />
         )}
-        {view === "repairs" && <RepairsView pulse={pulse} focus={repairFocus} />}
+        {view === "repairs" && <RepairsView key={repairFocus ?? "all"} pulse={pulse} focus={repairFocus} />}
         {view === "settings" && <SettingsView isConnected={pulse.isConnected} />}
       </main>
     </div>

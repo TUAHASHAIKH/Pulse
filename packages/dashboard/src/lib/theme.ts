@@ -1,26 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 export type Theme = "dark" | "light";
 
 const STORAGE_KEY = "pulse.theme";
 
 function currentTheme(): Theme {
-  if (typeof document === "undefined") return "dark";
   return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
+/** Call `fn` whenever the theme attribute on <html> changes. */
+export function onThemeChange(fn: () => void): () => void {
+  const observer = new MutationObserver(fn);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
 }
 
 /**
  * The active theme and a toggle. layout.tsx sets the initial value before
- * first paint; this hook keeps it in sync and remembers the user's choice.
+ * first paint; this hook follows <html data-theme> and remembers the choice.
  */
 export function useTheme() {
-  const [theme, setThemeState] = useState<Theme>("dark");
-
-  useEffect(() => {
-    setThemeState(currentTheme());
-  }, []);
+  const theme = useSyncExternalStore<Theme>(onThemeChange, currentTheme, () => "dark");
 
   const setTheme = useCallback((next: Theme) => {
     document.documentElement.dataset.theme = next;
@@ -29,7 +31,6 @@ export function useTheme() {
     } catch {
       /* private mode */
     }
-    setThemeState(next);
   }, []);
 
   const toggle = useCallback(() => setTheme(currentTheme() === "dark" ? "light" : "dark"), [setTheme]);
@@ -42,11 +43,4 @@ export function cssVar(name: string, fallback = "#888"): string {
   if (typeof window === "undefined") return fallback;
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return v || fallback;
-}
-
-/** Call `fn` whenever the theme attribute on <html> changes. */
-export function onThemeChange(fn: () => void): () => void {
-  const observer = new MutationObserver(fn);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  return () => observer.disconnect();
 }

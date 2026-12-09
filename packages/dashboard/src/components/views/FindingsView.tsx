@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Copy, Flag, ShieldCheck, Wrench } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { getOrchestratorUrl } from "../../lib/config";
@@ -40,17 +40,9 @@ export function FindingsView({
       .sort((a, b) => worst(b[1]) - worst(a[1]) || a[0].localeCompare(b[0]));
   }, [visible]);
 
-  /* Keep a valid selection: default to the first (worst) finding */
-  useEffect(() => {
-    const ordered = groups.flatMap(([, list]) => list);
-    if (ordered.length === 0) {
-      if (selected !== null) setSelected(null);
-    } else if (selected === null || !ordered.some((f) => f.index === selected)) {
-      setSelected(ordered[0].index);
-    }
-  }, [groups, selected]);
-
-  const finding = agentFindings.find((f) => f.index === selected) ?? null;
+  /* The selection, or the first (worst) visible finding when there is none */
+  const ordered = groups.flatMap(([, list]) => list);
+  const finding = ordered.find((f) => f.index === selected) ?? ordered[0] ?? null;
   const counts = {
     critical: agentFindings.filter((f) => f.severity === "critical").length,
     warning: agentFindings.filter((f) => f.severity === "warning").length,
@@ -144,8 +136,8 @@ export function FindingsView({
                   <button
                     key={f.index}
                     type="button"
-                    className={f.index === selected ? styles.itemActive : styles.item}
-                    aria-pressed={f.index === selected}
+                    className={f.index === finding?.index ? styles.itemActive : styles.item}
+                    aria-pressed={f.index === finding?.index}
                     onClick={() => setSelected(f.index)}
                   >
                     <span className={ui[`dot${f.severity}`]} aria-label={f.severity} />

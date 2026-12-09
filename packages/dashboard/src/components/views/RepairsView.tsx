@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { FolderOpen, GitBranch, MessageSquare, Wrench } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { getOrchestratorUrl } from "../../lib/config";
@@ -21,21 +21,13 @@ const STATUS: Record<RepairResult["status"], { label: string; className: string 
 
 export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | null }) {
   const { latestRepairs, currentReview, agentStates } = pulse;
+  // page.tsx remounts this view (key) when `focus` changes
   const [selected, setSelected] = useState<number | null>(focus);
-
-  useEffect(() => {
-    if (focus !== null) setSelected(focus);
-  }, [focus]);
-  useEffect(() => {
-    if (latestRepairs.length && !latestRepairs.some((r) => r.finding_index === selected)) {
-      setSelected(latestRepairs[0].finding_index);
-    }
-  }, [latestRepairs, selected]);
 
   /* Repairs still running: results only arrive with review_completed */
   const running = Boolean(currentReview?.isActive && agentStates.get("repair")?.status === "running");
 
-  const repair = latestRepairs.find((r) => r.finding_index === selected) ?? null;
+  const repair = latestRepairs.find((r) => r.finding_index === selected) ?? latestRepairs[0] ?? null;
 
   return (
     <div className={ui.page}>
@@ -62,8 +54,8 @@ export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | nu
                 <button
                   key={r.finding_index}
                   type="button"
-                  className={r.finding_index === selected ? styles.itemActive : styles.item}
-                  aria-pressed={r.finding_index === selected}
+                  className={r.finding_index === repair?.finding_index ? styles.itemActive : styles.item}
+                  aria-pressed={r.finding_index === repair?.finding_index}
                   onClick={() => setSelected(r.finding_index)}
                 >
                   <span className={styles.itemTop}>

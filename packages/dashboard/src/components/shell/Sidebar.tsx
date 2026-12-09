@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { Activity, LayoutGrid, Moon, Settings, ShieldAlert, Sun, Wrench } from "lucide-react";
 import { getOrchestratorHost } from "../../lib/config";
 import { useTheme } from "../../lib/theme";
@@ -17,6 +17,8 @@ const ITEMS: { id: ViewId; label: string; icon: ReactNode }[] = [
   { id: "settings", label: "Settings", icon: <Settings size={18} aria-hidden /> },
 ];
 
+const noSubscribe = () => () => {};
+
 export function Sidebar({
   active,
   onSelect,
@@ -32,8 +34,7 @@ export function Sidebar({
 }) {
   const { theme, toggle } = useTheme();
   // Read on the client: the server render can't see ?api= or saved settings
-  const [host, setHost] = useState("");
-  useEffect(() => setHost(getOrchestratorHost()), []);
+  const host = useSyncExternalStore(noSubscribe, getOrchestratorHost, () => "");
 
   return (
     <nav className={styles.sidebar} aria-label="Main">
