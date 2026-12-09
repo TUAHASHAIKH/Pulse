@@ -1,27 +1,40 @@
 """
-Pulse Orchestrator — Finding Deduplication
+Pulse Orchestrator — Finding deduplication
 
-After all reviewer agents (security, performance, quality) run in parallel,
-their findings may overlap — both across agents AND within a single agent.
-For example:
-  - A `console.log` flagged by both Performance and Code Quality
-  - The same `useMemo` issue flagged 3 times by the Performance Agent
-    with slightly different titles
+Reviewer agents run in parallel and sometimes report the same issue twice
+(across agents, or one agent twice with different wording). This step keeps
+one copy of each issue. It is deterministic and costs no LLM call.
 
-This module provides a deterministic, zero-LLM-cost deduplication step that:
-  1. Compares every pair of findings (cross-agent AND within-agent)
-  2. Marks two findings as duplicates if they share the same file,
-     are within ±5 lines, AND either:
-     a. Have similar titles (40%+ word overlap), OR
-     b. Have similar suggested fixes (targeting the same code)
-  3. Keeps the "best" version based on severity, domain ownership,
-     and confidence score
-  4. Returns cleaned AgentResult lists with duplicates removed
+Two findings are the SAME issue only when both hold:
 
-This runs as a LangGraph node between the reviewer agents and the repair gate.
+  1. Same place: same file, and the code they quote overlaps in the file
+     (where it actually is, not the LLM's line number, which is often off).
+     Without quoted code to locate, their reported lines must be within
+     REPORTED_LINE_SLACK.
+  2. Same problem: same category, or same static-analysis rule, or clearly
+     similar titles, fixes or code identifiers.
+
+The kept copy is the most severe, then the domain owner's (security keeps
+SQL injection), then the most confident. It records which other agents
+reported it (`also_reported_by`) and takes their static rule id if it had
+none.
+
+Different issues on the same lines are NOT merged any more (that produced
+"Multiple Issues: A & B" findings with pasted-together fixes). They stay
+separate and share a `related_group`, so the dashboard can show them
+together and the repair planner fixes them with one patch.
+
+A finding that removes a whole file still replaces every other finding for
+that file.
 """
 
+from __future__ import annotations
+
 import re
+from dataclasses import dataclass
+
+from app.agents.repair_planner import CONFLICT_GAP, _evidence_lines, edit_span
+from app.context.context_builder import read_full_file
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.utils.logger import setup_logger
 
@@ -29,15 +42,11 @@ logger = setup_logger("pulse.dedup")
 
 # ─── Constants ───
 
-LINE_PROXIMITY = 5  # findings within ±5 lines are candidates for dedup
-
-TITLE_SIMILARITY_THRESHOLD = 0.40  # 40% word overlap required
-
-FIX_SIMILARITY_THRESHOLD = 0.50  # 50% word overlap in suggested_fix
-
-HIGH_FIX_SIMILARITY_THRESHOLD = 0.80  # 80% fix overlap → bypass line proximity check
-
-CODE_IDENT_SIMILARITY_THRESHOLD = 0.50  # 50% code-identifier overlap → bypass line check
+ADJACENT_LINES = 1            # quoted code this close counts as the same place
+REPORTED_LINE_SLACK = 2       # no quoted code: reported lines this close
+TITLE_SIMILARITY_THRESHOLD = 0.40
+FIX_SIMILARITY_THRESHOLD = 0.50
+CODE_IDENT_SIMILARITY_THRESHOLD = 0.50
 
 # Which agent "owns" which finding categories
 DOMAIN_OWNERSHIP = {
@@ -65,6 +74,8 @@ SEVERITY_RANK = {
     Severity.WARNING: 2,
     Severity.INFO: 1,
 }
+
+
 
 
 # ─── Similarity helpers ───
@@ -205,53 +216,68 @@ def _code_ident_similarity(a: Finding, b: Finding) -> float:
     return len(intersection) / len(union)
 
 
-def _is_duplicate(a: Finding, b: Finding) -> bool:
-    """
-    Determine whether two findings are duplicates.
 
-    Three-tier criteria:
+# ─── Place ───
 
-    Tier 1 (strong signal — bypasses line check):
-      Same file + high suggested_fix similarity (>= 80%)
 
-    Tier 2 (code identity — bypasses line check):
-      Same file + high code-identifier overlap (>= 50%)
-      Catches cases where LLMs describe the same useMemo/debouncedSearch
-      issue with completely different English prose.
+@dataclass
+class _Place:
+    start: int
+    end: int
+    located: bool  # True when the quoted code was found in the file
 
-    Tier 3 (standard check):
-      Same file + line proximity (±5) + at least ONE of:
-        a. Title similarity >= 40%
-        b. Suggested fix similarity >= 50%
-    """
-    # Must be the same file
+
+def _place(finding: Finding, lines: list[str] | None) -> _Place:
+    start, end = edit_span(finding, lines)
+    located = bool(lines) and any(
+        any(ev in line for line in lines) for ev in _evidence_lines(finding)
+    )
+    return _Place(start, end, located)
+
+
+def _norm_evidence(finding: Finding) -> str:
+    return " ".join(
+        l.lstrip("+-").strip() for l in (finding.evidence or "").splitlines() if l.strip()
+    )
+
+
+def _same_place(a: Finding, pa: _Place, b: Finding, pb: _Place) -> bool:
     if a.file != b.file:
         return False
-
-    # Tier 1: Near-identical fixes → always duplicate regardless of line distance
-    fix_sim = _fix_similarity(a.suggested_fix or "", b.suggested_fix or "")
-    if fix_sim >= HIGH_FIX_SIMILARITY_THRESHOLD:
+    ea, eb = _norm_evidence(a), _norm_evidence(b)
+    if ea and ea == eb:
         return True
+    if pa.located and pb.located:
+        return max(pa.start, pb.start) - min(pa.end, pb.end) <= ADJACENT_LINES
+    return abs((a.line or 0) - (b.line or 0)) <= REPORTED_LINE_SLACK
 
-    # Tier 2: Same code identifiers → same underlying issue
-    ident_sim = _code_ident_similarity(a, b)
-    if ident_sim >= CODE_IDENT_SIMILARITY_THRESHOLD:
+
+def _rule_family(rule_id: str | None) -> str:
+    return (rule_id or "").strip().lower()
+
+
+def _same_problem(a: Finding, b: Finding) -> bool:
+    if a.category.strip().lower() == b.category.strip().lower():
         return True
-
-    # Tier 3: Line proximity required
-    if abs(a.line - b.line) > LINE_PROXIMITY:
-        return False
-
-    # 3a. Title similarity
-    title_sim = _title_similarity(a.title, b.title)
-    if title_sim >= TITLE_SIMILARITY_THRESHOLD:
+    if _rule_family(a.rule_id) and _rule_family(a.rule_id) == _rule_family(b.rule_id):
         return True
-
-    # 3b. Moderate fix similarity
-    if fix_sim >= FIX_SIMILARITY_THRESHOLD:
+    if _title_similarity(a.title, b.title) >= TITLE_SIMILARITY_THRESHOLD:
         return True
+    if _fix_similarity(a.suggested_fix or "", b.suggested_fix or "") >= FIX_SIMILARITY_THRESHOLD:
+        return True
+    return _code_ident_similarity(a, b) >= CODE_IDENT_SIMILARITY_THRESHOLD
 
-    return False
+
+def _is_duplicate(
+    a: Finding,
+    b: Finding,
+    place_a: _Place | None = None,
+    place_b: _Place | None = None,
+) -> bool:
+    """Same file, same code, same problem. Places default to the reported lines."""
+    pa = place_a or _place(a, None)
+    pb = place_b or _place(b, None)
+    return _same_place(a, pa, b, pb) and _same_problem(a, b)
 
 
 def _get_domain_owner(finding: Finding) -> str | None:
@@ -317,156 +343,128 @@ def _is_file_deletion(finding: Finding) -> bool:
     return has_remove and has_file
 
 
-def _merge_findings(a: Finding, b: Finding) -> Finding:
-    """Merge two nearby findings into a Compound Finding."""
-    sev_a = SEVERITY_RANK.get(a.severity, 0)
-    sev_b = SEVERITY_RANK.get(b.severity, 0)
-    merged_severity = a.severity if sev_a > sev_b else b.severity
-    
-    new_title = a.title if a.title.startswith("Multiple Issues") else f"Multiple Issues: {a.title} & {b.title}"
-    if len(new_title) > 120:
-        new_title = new_title[:117] + "..."
 
-    # If it's already a compound finding, append without numbering
-    prefix_a = "" if a.title.startswith("Multiple Issues") else "1) "
-    prefix_b = "" if b.title.startswith("Multiple Issues") else ("2) " if not a.title.startswith("Multiple Issues") else "- ")
-
-    return Finding(
-        file=a.file,
-        line=min(a.line, b.line),
-        severity=merged_severity,
-        category=a.category,
-        title=new_title,
-        explanation=f"{prefix_a}{a.explanation}\n\n{prefix_b}{b.explanation}",
-        suggested_fix=f"{prefix_a}{a.suggested_fix}\n\n{prefix_b}{b.suggested_fix}",
-        confidence=min(a.confidence or 0.0, b.confidence or 0.0)
-    )
+def _absorb(winner: Finding, winner_agent: str, loser: Finding, loser_agent: str) -> Finding:
+    """The kept finding remembers who else reported it and their tool rule."""
+    reporters = list(winner.also_reported_by)
+    for agent in [loser_agent, *loser.also_reported_by]:
+        if agent != winner_agent and agent not in reporters:
+            reporters.append(agent)
+    update: dict = {"also_reported_by": reporters}
+    if not winner.rule_id and loser.rule_id:
+        update["rule_id"] = loser.rule_id
+    if (loser.confidence or 0) > (winner.confidence or 0):
+        update["confidence"] = loser.confidence
+    return winner.model_copy(update=update)
 
 
-def deduplicate_findings(results: list[AgentResult]) -> list[AgentResult]:
+def deduplicate_findings(
+    results: list[AgentResult],
+    project_root: str | None = None,
+    sources: dict[str, str] | None = None,
+) -> list[AgentResult]:
     """
-    Remove duplicate findings and merge conflicting findings across multiple agent results.
+    Remove duplicate findings and link different findings on the same lines.
 
-    Three-Stage Conflict Resolution:
-      1. File-Level Subsumption: If a finding removes a file, discard all other findings for that file.
-      2. Semantic Duplicates: Deduplicate same-issue findings (based on code-idents/fixes).
-      3. Context-Overlap Merging: Combine different issues within 15 lines into one patch.
+    `sources` maps file -> content (tests); otherwise files are read from
+    `project_root`. Without either, reported line numbers are used.
     """
     if not results:
         return results
 
-    # Build a dict grouping findings by file:
-    # {file_path: list of (finding, agent_name, agent_idx, finding_idx)}
-    findings_by_file: dict[str, list[tuple[Finding, str, int, int]]] = {}
-    total_before = 0
-    for agent_idx, result in enumerate(results):
-        for finding_idx, finding in enumerate(result.findings):
-            findings_by_file.setdefault(finding.file, []).append(
-                (finding, result.agent_name, agent_idx, finding_idx)
-            )
-            total_before += 1
+    sources = dict(sources or {})
 
-    to_remove: set[tuple[int, int]] = set()
-    new_findings_by_agent: dict[int, list[Finding]] = {i: [] for i in range(len(results))}
+    def lines_of(file: str) -> list[str] | None:
+        if file not in sources and project_root:
+            content = read_full_file(project_root, file)
+            if content is not None:
+                sources[file] = content
+        return sources[file].splitlines() if file in sources else None
 
-    for file_path, file_findings in findings_by_file.items():
-        if not file_findings:
+    # (agent_idx, finding_idx) -> current finding; None once removed
+    kept: dict[tuple[int, int], Finding | None] = {}
+    by_file: dict[str, list[tuple[int, int]]] = {}
+    for ai, result in enumerate(results):
+        for fi, finding in enumerate(result.findings):
+            kept[(ai, fi)] = finding
+            by_file.setdefault(finding.file, []).append((ai, fi))
+    total_before = len(kept)
+
+    for file, keys in by_file.items():
+        # a finding that deletes the whole file replaces the rest of that file
+        deletion = next((k for k in keys if _is_file_deletion(kept[k])), None)
+        if deletion is not None:
+            for k in keys:
+                if k != deletion:
+                    logger.debug(f"Dedup: '{kept[k].title}' subsumed by file deletion '{kept[deletion].title}'")
+                    kept[k] = None
             continue
 
-        # --- Stage 2: File-Level Subsumption ---
-        deletion_finding = None
-        for f_tuple in file_findings:
-            if _is_file_deletion(f_tuple[0]):
-                deletion_finding = f_tuple
-                break
+        lines = lines_of(file)
+        places = {k: _place(kept[k], lines) for k in keys}
 
-        if deletion_finding:
-            # Keep the deletion, discard all other findings for this file
-            for f_tuple in file_findings:
-                if f_tuple != deletion_finding:
-                    if f_tuple[3] != -1:
-                        to_remove.add((f_tuple[2], f_tuple[3]))
-                    logger.debug(f"Dedup: '{f_tuple[0].title}' subsumed by file deletion '{deletion_finding[0].title}'")
-            continue  # Skip Stage 1 and 3 for this file
+        for i, ka in enumerate(keys):
+            for kb in keys[i + 1:]:
+                a, b = kept[ka], kept[kb]
+                if a is None or b is None:
+                    continue
+                if not _is_duplicate(a, b, places[ka], places[kb]):
+                    continue
+                agent_a, agent_b = results[ka[0]].agent_name, results[kb[0]].agent_name
+                winner, _ = _pick_winner(a, agent_a, b, agent_b)
+                if winner is a:
+                    kept[ka] = _absorb(a, agent_a, b, agent_b)
+                    kept[kb] = None
+                    logger.debug(f"Dedup: keeping '{a.title}', removing duplicate '{b.title}'")
+                else:
+                    kept[kb] = _absorb(b, agent_b, a, agent_a)
+                    kept[ka] = None
+                    logger.debug(f"Dedup: keeping '{b.title}', removing duplicate '{a.title}'")
 
-        # --- Stage 1 & 3: Semantic Duplicates & Context-Overlap Merging ---
-        active = list(file_findings)
-        changed = True
-        while changed:
-            changed = False
-            for i in range(len(active)):
-                if changed: break
-                for j in range(i + 1, len(active)):
-                    f_a, agent_a, ai, fi = active[i]
-                    f_b, agent_b, aj, fj = active[j]
+        # link the different findings left on the same lines
+        alive = [k for k in keys if kept[k] is not None]
+        parent = {k: k for k in alive}
 
-                    if _is_duplicate(f_a, f_b):
-                        # Stage 1: Semantic duplicate
-                        winner, winner_agent = _pick_winner(f_a, agent_a, f_b, agent_b)
-                        if winner is f_a:
-                            if fj != -1: to_remove.add((aj, fj))
-                            active.pop(j)
-                            logger.debug(f"Dedup: keeping '{f_a.title}', removing duplicate '{f_b.title}'")
-                        else:
-                            if fi != -1: to_remove.add((ai, fi))
-                            active.pop(i)
-                            logger.debug(f"Dedup: keeping '{f_b.title}', removing duplicate '{f_a.title}'")
-                        changed = True
-                        break
+        def find(k, parent=parent):
+            while parent[k] != k:
+                parent[k] = parent[parent[k]]
+                k = parent[k]
+            return k
 
-                    elif (
-                        abs(f_a.line - f_b.line) <= 15
-                        and f_a.category.lower().strip() == f_b.category.lower().strip()
-                    ):
-                        # Stage 3: Context-Overlap Merging (same category only)
-                        merged_f = _merge_findings(f_a, f_b)
-                        if fi != -1: to_remove.add((ai, fi))
-                        if fj != -1: to_remove.add((aj, fj))
-                        
-                        target_agent_idx = ai if fi != -1 else (aj if fj != -1 else 0)
-                        
-                        active.pop(j)
-                        active.pop(i)
-                        
-                        # Add the compound finding. fi = -1 denotes it is synthesized.
-                        active.append((merged_f, agent_a, target_agent_idx, -1))
-                        logger.debug(f"Dedup: merged overlapping findings into '{merged_f.title}'")
-                        changed = True
-                        break
+        for i, ka in enumerate(alive):
+            for kb in alive[i + 1:]:
+                pa, pb = places[ka], places[kb]
+                if max(pa.start, pb.start) - min(pa.end, pb.end) <= CONFLICT_GAP:
+                    parent[find(ka)] = find(kb)
+        groups: dict = {}
+        for k in alive:
+            groups.setdefault(find(k), []).append(k)
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            start = min(places[k].start for k in members)
+            end = max(places[k].end for k in members)
+            tag = f"{file}:{start}-{end}"
+            for k in members:
+                kept[k] = kept[k].model_copy(update={"related_group": tag})
 
-        # Collect any synthesized findings from this file
-        for f, agent_name, agent_idx, finding_idx in active:
-            if finding_idx == -1:
-                new_findings_by_agent[agent_idx].append(f)
-
-    # Rebuild results without removed findings, and append new compound findings
     new_results = []
     total_after = 0
-    for agent_idx, result in enumerate(results):
-        kept_findings = [
-            f for finding_idx, f in enumerate(result.findings)
-            if (agent_idx, finding_idx) not in to_remove
-        ]
-        kept_findings.extend(new_findings_by_agent[agent_idx])
-        total_after += len(kept_findings)
-
-        new_result = AgentResult(
+    for ai, result in enumerate(results):
+        findings = [kept[(ai, fi)] for fi in range(len(result.findings)) if kept[(ai, fi)] is not None]
+        total_after += len(findings)
+        new_results.append(AgentResult(
             agent_name=result.agent_name,
-            findings=kept_findings,
+            findings=findings,
             summary=result.summary,
             token_usage=result.token_usage,
             duration_seconds=result.duration_seconds,
             error=result.error,
-        )
-        new_results.append(new_result)
+        ))
 
     removed = total_before - total_after
-    if removed > 0:
-        logger.info(
-            f"Dedup: consolidated/removed {removed} finding(s) from {total_before} findings "
-            f"→ {total_after} unique/merged findings"
-        )
+    if removed:
+        logger.info(f"Dedup: removed {removed} duplicate(s) — {total_before} → {total_after} findings")
     else:
-        logger.info(f"Dedup: no overlaps found across {total_before} findings")
-
+        logger.info(f"Dedup: no duplicates across {total_before} findings")
     return new_results

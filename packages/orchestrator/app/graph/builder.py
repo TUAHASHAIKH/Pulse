@@ -139,7 +139,7 @@ async def dedup_node(state: ReviewState):
     static = [StaticFinding.from_dict(d) for d in state.get("static_findings") or []]
     if static:
         validated = merge_static_findings(validated, static, parsed)
-    deduped = deduplicate_findings(validated)
+    deduped = deduplicate_findings(validated, state.get("project_root") or get_project_root())
     deduped, suppressed = apply_suppressions(deduped, state.get("project_root"), parsed)
     if suppressed:
         await emit_event("findings_suppressed", {"count": suppressed})
