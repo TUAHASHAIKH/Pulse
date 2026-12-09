@@ -81,7 +81,9 @@ export function OverviewView({
           <div className={ui.label}>Last review</div>
           <div className={styles.statValue} style={{ color: verdictColor(last) }}>{last ? verdict(last) : isActive ? "Running…" : "None yet"}</div>
           <div className={styles.statNote}>
-            {last ? (
+            {last && last.status === "cancelled" ? (
+              `Stopped ${timeAgo(last.completedAt)}`
+            ) : last ? (
               <>
                 {last.critical + last.warning + last.info} finding(s) · {timeAgo(last.completedAt)} ·{" "}
                 <button type="button" className={`${ui.btnQuiet} ${ui.btnSmall}`} style={{ height: 24, padding: "0 6px", color: "var(--accent)" }} onClick={() => onOpenReview(last.reviewId)}>
