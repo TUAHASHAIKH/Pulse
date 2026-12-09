@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { Sidebar, type ViewId } from "../components/shell/Sidebar";
-import { NeuralGraph } from "../components/NeuralGraph/NeuralGraph";
+import { LiveRunView } from "../components/views/LiveRunView";
 import { FindingsPanel } from "../components/Findings/FindingsPanel";
 import { RepairPanel } from "../components/RepairPanel/RepairPanel";
 import { SettingsPanel } from "../components/Settings/SettingsPanel";
@@ -45,9 +45,7 @@ export default function Dashboard() {
       <main className={styles.main}>
         {view === "overview" && <MetricsPanel metrics={pulse.metrics} />}
         {view === "live" && (
-          <div style={{ height: "100vh" }}>
-            <NeuralGraph agentStates={pulse.agentStates} isReviewActive={pulse.currentReview?.isActive ?? false} />
-          </div>
+          <LiveRunView pulse={pulse} onRunReview={runReview} onFullAudit={runFullAudit} onOpenFindings={() => setView("findings")} />
         )}
         {view === "findings" && <FindingsPanel findings={pulse.latestFindings} reviewId={pulse.currentReviewId} />}
         {view === "repairs" && (

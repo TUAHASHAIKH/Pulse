@@ -1,0 +1,111 @@
+.timer {
+  font-family: var(--font-mono);
+  font-size: 26px;
+  color: var(--accent);
+}
+
+.steps {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  font-size: 13px;
+}
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 3px solid var(--border);
+  color: var(--text-ghost);
+}
+.stepDone {
+  composes: step;
+  border-top-color: var(--ok);
+  color: var(--text);
+}
+.stepRunning {
+  composes: step;
+  border-top-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.stepError {
+  composes: step;
+  border-top-color: var(--crit);
+  color: var(--crit);
+}
+.stepNote {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-ghost);
+}
+
+.graphCard {
+  background: var(--graph-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px 4px;
+  display: flex;
+  flex-direction: column;
+}
+.graphLabel {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--text-ghost);
+}
+.graph {
+  height: 460px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: flex-start;
+}
+
+.findingRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.log {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.logItem {
+  display: flex;
+  gap: 12px;
+}
+.logTime {
+  color: var(--text-ghost);
+  flex: none;
+}
+.tonenormal { color: var(--text-2); }
+.tonedim { color: var(--text-ghost); }
+.tonecrit { color: var(--crit); }
+.toneok { color: var(--ok); }
+
+@media (max-width: 760px) {
+  .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .graph {
+    height: 380px;
+  }
+}
