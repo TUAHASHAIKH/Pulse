@@ -1,0 +1,172 @@
+.layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  align-items: flex-start;
+}
+
+.toc {
+  flex: 1 1 180px;
+  max-width: 200px;
+  position: sticky;
+  top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tocLink {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
+  font-size: 14px;
+}
+.tocLink:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.sections {
+  flex: 999 1 520px;
+  min-width: 0;
+  max-width: 820px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.section {
+  composes: card from "../ui/ui.module.css";
+  scroll-margin-top: 24px;
+}
+.sectionHead {
+  padding: 18px 20px;
+}
+.sectionTitle {
+  font-size: 16px;
+  font-weight: 600;
+}
+.sectionDesc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--border);
+}
+.settingText {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.settingLabel {
+  font-size: 14px;
+  color: var(--text);
+}
+.settingHint {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.switch {
+  width: 44px;
+  height: 26px;
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 3px;
+  background: var(--border-strong);
+  cursor: pointer;
+  display: flex;
+  justify-content: flex-start;
+  transition: background 150ms var(--ease-out);
+}
+.switch[aria-checked="true"] {
+  background: var(--accent);
+  justify-content: flex-end;
+}
+.knob {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.number {
+  width: 84px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  padding: 0 10px;
+}
+.unit {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+.range {
+  width: 180px;
+  accent-color: var(--accent);
+}
+.rangeValue {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  width: 40px;
+}
+
+.radios {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  padding: 0 20px 20px;
+}
+.radio {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.radio:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.radio input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.saveBar {
+  position: sticky;
+  bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.saveText {
+  flex: 1;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+@media (max-width: 760px) {
+  .toc {
+    display: none;
+  }
+}

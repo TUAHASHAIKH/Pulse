@@ -5,7 +5,7 @@ import { Sidebar, type ViewId } from "../components/shell/Sidebar";
 import { LiveRunView } from "../components/views/LiveRunView";
 import { FindingsView } from "../components/views/FindingsView";
 import { RepairsView } from "../components/views/RepairsView";
-import { SettingsPanel } from "../components/Settings/SettingsPanel";
+import { SettingsView } from "../components/views/SettingsView";
 import { OverviewView } from "../components/views/OverviewView";
 import { getOrchestratorUrl } from "../lib/config";
 import { usePulseSocket } from "../lib/socket";
@@ -60,7 +60,7 @@ export default function Dashboard() {
           />
         )}
         {view === "repairs" && <RepairsView pulse={pulse} focus={repairFocus} />}
-        {view === "settings" && <SettingsPanel />}
+        {view === "settings" && <SettingsView isConnected={pulse.isConnected} />}
       </main>
     </div>
   );
