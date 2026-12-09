@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from app.context.diff_parser import ParsedDiff
+from app.context.diff_parser import ParsedDiff, content_matches_diff
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.static_analysis import tools
 from app.static_analysis.models import StaticFinding, StaticReport
@@ -37,17 +37,6 @@ MAX_SIGNALS_PER_AGENT = 25
 COVER_LINE_DISTANCE = 3
 
 SEVERITY_RANK = {Severity.CRITICAL: 3, Severity.WARNING: 2, Severity.INFO: 1}
-
-
-def _content_matches_diff(content: str, added: list[tuple[int, str]]) -> bool:
-    """Every added line in the diff must appear at the same line number on disk."""
-    if not added:
-        return True
-    lines = content.splitlines()
-    for num, text in added:
-        if num < 1 or num > len(lines) or lines[num - 1].rstrip() != text.rstrip():
-            return False
-    return True
 
 
 def _keep(f: StaticFinding, parsed: ParsedDiff, added_line_numbers: dict[str, set[int]]) -> bool:
@@ -93,7 +82,7 @@ def run_static_analysis(
         except OSError:
             report.files_skipped.append(rel)
             continue
-        if not parsed.full_file and not _content_matches_diff(content, parsed.added_lines.get(rel, [])):
+        if not parsed.full_file and not content_matches_diff(content, parsed.added_lines.get(rel, [])):
             logger.info(f"Static analysis: {rel} on disk differs from the diff — skipped")
             report.files_skipped.append(rel)
             continue

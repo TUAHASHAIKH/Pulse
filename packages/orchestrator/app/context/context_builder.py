@@ -8,7 +8,8 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from app.context.diff_parser import ParsedDiff, parse_diff
+from app.context.diff_parser import ParsedDiff, content_matches_diff, parse_diff
+from app.context.enclosing import build_enclosing_context
 from app.settings_store import get_setting
 from app.utils.logger import setup_logger
 
@@ -158,10 +159,34 @@ def build_review_context(
 
     # Syntax errors are no longer injected here for every agent: they come from
     # app.static_analysis and go only to the code quality agent.
-    if len(parts) <= 3:
-        return "", parsed, files
+    related = "\n".join(parts) if len(parts) > 3 else ""
+    surrounding = _surrounding_code(root, files, parsed)
+    context = "\n\n".join(p for p in (surrounding, related) if p)
+    return context, parsed, files
 
-    return "\n".join(parts), parsed, files
+
+def _surrounding_code(root: Path, files: list[str], parsed: ParsedDiff) -> str:
+    """Whole enclosing functions around each change (diff reviews only)."""
+    if parsed.full_file:
+        return ""  # full audits already send whole files
+    sources: dict[str, str] = {}
+    added_by_file: dict[str, list[int]] = {}
+    for file_path in files[:10]:
+        added = parsed.added_lines.get(file_path, [])
+        if not added:
+            continue
+        resolved = _resolve_file(root, file_path)
+        if not resolved:
+            continue
+        try:
+            content = resolved.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if not content_matches_diff(content, added):
+            continue  # disk has a different version (e.g. un-checked-out PR)
+        sources[file_path] = content
+        added_by_file[file_path] = [num for num, _ in added]
+    return build_enclosing_context(sources, added_by_file)
 
 
 def read_full_file(project_root: Optional[str], file_path: str) -> Optional[str]:

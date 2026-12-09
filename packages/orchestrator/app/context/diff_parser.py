@@ -227,3 +227,18 @@ def format_hunks_for_file(parsed: ParsedDiff, file_path: str) -> str:
         parts.append(f"@@ -{hunk.old_start},1 +{hunk.new_start},{count} @@")
         parts.extend(hunk.lines)
     return "\n".join(parts)
+
+
+def content_matches_diff(content: str, added: list[tuple[int, str]]) -> bool:
+    """
+    True when every added line of the diff appears at the same line number in
+    `content`. False means the file on disk is a different version (e.g. a
+    GitHub PR that isn't checked out) and must not be used for line-based context.
+    """
+    if not added:
+        return True
+    lines = content.splitlines()
+    for num, text in added:
+        if num < 1 or num > len(lines) or lines[num - 1].rstrip() != text.rstrip():
+            return False
+    return True
