@@ -1,0 +1,137 @@
+"""Review history, cancelling a review, on-demand repair lookup and the LLM cache clear."""
+
+import asyncio
+import json
+
+import pytest
+
+from app import history_store, settings_store
+from app.agents import on_demand_repair, review_runner
+from app.integrations import llm_cache
+from app.models.agent_models import (
+    AgentResult, Finding, RepairResult, RepairStatus, ReviewRequest, ReviewSource, Severity,
+)
+
+
+@pytest.fixture
+def pulse_dir(tmp_path, monkeypatch):
+    """Point .pulse/ at a temp folder and start with an empty in-memory store."""
+    monkeypatch.setattr(settings_store, "_get_settings_path", lambda: tmp_path / ".pulse" / "settings.json")
+    monkeypatch.setattr(review_runner, "_review_store", {})
+    return tmp_path / ".pulse"
+
+
+def _finding(title, severity=Severity.WARNING, file="app.py"):
+    return Finding(file=file, line=3, severity=severity, category="bug", title=title,
+                   explanation="x", suggested_fix="", confidence=0.9)
+
+
+def _results():
+    return [
+        AgentResult(agent_name="security", findings=[_finding("A", Severity.CRITICAL), _finding("B")]),
+        AgentResult(agent_name="performance", findings=[_finding("C", Severity.INFO)], error="timed out"),
+    ]
+
+
+def _repair(index, status=RepairStatus.SUCCEEDED):
+    return RepairResult(finding_index=index, finding_title="A", finding_file="app.py", patch="--- a\n+++ b\n",
+                        explanation="", status=status, tests_passed=status == RepairStatus.SUCCEEDED)
+
+
+def test_history_round_trip_and_summary(pulse_dir):
+    req = ReviewRequest(diff="+x = 1\n", source=ReviewSource.CLI, changed_files=["app.py"])
+    assert history_store.save_review("abc123", status="completed", request=req, started_at=100.0,
+                                     results=_results(), repair_results=[_repair(0)])
+
+    record = history_store.load_review("abc123")
+    assert record["source"] == "cli" and record["results"][0]["findings"][0]["severity"] == "critical"
+
+    [summary] = history_store.list_reviews()
+    assert (summary["critical"], summary["warning"], summary["info"]) == (1, 1, 1)
+    assert summary["agent_errors"] == 1 and summary["repairs_verified"] == 1
+
+
+def test_history_redacts_secrets_in_stored_diff(pulse_dir):
+    key = "AKIA" + "Z7Q4" * 4
+    req = ReviewRequest(diff=f'+AWS_KEY = "{key}"\n', source=ReviewSource.CLI)
+    history_store.save_review("sec1", status="completed", request=req, started_at=0.0)
+    stored = (pulse_dir / "history" / "sec1.json").read_text(encoding="utf-8")
+    assert key not in stored
+
+
+def test_history_rejects_path_like_ids(pulse_dir):
+    req = ReviewRequest(diff="", source=ReviewSource.CLI)
+    assert not history_store.save_review("../evil", status="completed", request=req, started_at=0.0)
+    assert history_store.load_review("../../settings") is None
+
+
+def test_update_repair_replaces_by_index(pulse_dir):
+    req = ReviewRequest(diff="", source=ReviewSource.CLI)
+    history_store.save_review("r1", status="completed", request=req, started_at=0.0,
+                              results=_results(), repair_results=[_repair(0, RepairStatus.FAILED)])
+    history_store.update_repair("r1", _repair(0))
+    history_store.update_repair("r1", _repair(2))
+    repairs = history_store.load_review("r1")["repair_results"]
+    assert [(r["finding_index"], r["status"]) for r in repairs] == [(0, "succeeded"), (2, "succeeded")]
+
+
+def test_get_review_reloads_from_history_after_restart(pulse_dir):
+    req = ReviewRequest(diff="+x\n", source=ReviewSource.GITHUB_PR, repo="o/r", pr_number=4)
+    history_store.save_review("old1", status="completed", request=req, started_at=0.0,
+                              results=_results(), repair_results=[_repair(0)])
+    review = review_runner.get_review("old1")  # _review_store is empty, like after a restart
+    assert review["request"].repo == "o/r" and review["repair_results"][0].finding_index == 0
+    assert review["results"][0].findings[0].title == "A"
+
+
+def test_find_uses_global_finding_index(pulse_dir):
+    review = {"results": _results()}
+    assert on_demand_repair._find(review, 0).title == "A"
+    assert on_demand_repair._find(review, 2).title == "C"
+    assert on_demand_repair._find(review, 3) is None
+
+
+def test_start_repair_unknown_review(pulse_dir):
+    started, message = on_demand_repair.start_repair("nope", 0)
+    assert not started and "not found" in message
+
+
+def test_cancel_review_stops_the_run_and_saves_it(pulse_dir, monkeypatch):
+    events = []
+
+    async def fake_emit(name, data):
+        events.append(name)
+
+    async def slow_graph(_state):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(review_runner, "emit_event", fake_emit)
+    monkeypatch.setattr(review_runner.review_graph, "ainvoke", slow_graph)
+
+    async def scenario():
+        req = ReviewRequest(diff="+x = 1\n", source=ReviewSource.CLI, review_id="cx1")
+        run = asyncio.create_task(review_runner.run_review(req))
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+            if "cx1" in review_runner.active_reviews():
+                break
+        assert review_runner.cancel_review("cx1")
+        return await asyncio.wait_for(run, 5)
+
+    response = asyncio.run(scenario())
+    assert response.status == "cancelled"
+    assert "review_cancelled" in events
+    assert review_runner.active_reviews() == []
+    assert history_store.load_review("cx1")["status"] == "cancelled"
+    assert review_runner.cancel_review("cx1") is False  # not running anymore
+
+
+def test_cache_stats_and_clear(pulse_dir):
+    root = pulse_dir / "cache" / "llm" / "ab"
+    root.mkdir(parents=True)
+    for i in range(3):
+        (root / f"ab{i}.json").write_text(json.dumps({"i": i}), encoding="utf-8")
+    assert llm_cache.stats()["entries"] == 3
+    removed = llm_cache.clear()
+    assert removed["entries"] == 3 and removed["bytes"] > 0
+    assert llm_cache.stats() == {"entries": 0, "bytes": 0}
