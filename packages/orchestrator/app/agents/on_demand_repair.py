@@ -15,6 +15,7 @@ import time
 from typing import Optional
 
 from app import history_store
+from app.agents.repair_planner import plan_repairs
 from app.agents.repair_runner import run_repair
 from app.agents.review_runner import get_review
 from app.config import get_project_root
@@ -50,13 +51,43 @@ def start_repair(review_id: str, finding_index: int) -> tuple[bool, str]:
     if key in _running and not _running[key].done():
         return False, "A repair for this finding is already running."
 
-    task = asyncio.create_task(_repair(review_id, review, finding_index, finding))
+    related = _related(review, finding_index, finding)
+    task = asyncio.create_task(_repair(review_id, review, finding_index, finding, related))
     _running[key] = task
     task.add_done_callback(lambda _t: _running.pop(key, None))
-    return True, f"Repairing '{finding.title}' in the sandbox."
+    extra = f" together with {len(related)} finding(s) in the same code" if related else ""
+    return True, f"Repairing '{finding.title}'{extra} in the sandbox."
 
 
-async def _repair(review_id: str, review: dict, finding_index: int, finding: Finding) -> None:
+def _related(review: dict, finding_index: int, finding: Finding) -> list[tuple[int, Finding]]:
+    """
+    Findings that must be fixed in the same patch: those that already have a
+    repair (or shared a failed one) and whose code overlaps this finding's.
+    A separate patch for them would conflict with the new one.
+    """
+    covered: set[int] = set()
+    for r in review.get("repair_results", []):
+        covered.update(r.finding_indices or [r.finding_index])
+    covered.discard(finding_index)
+    candidates = [(finding, finding_index)]
+    for idx in sorted(covered):
+        other = _find(review, idx)
+        if other is not None and other.file == finding.file:
+            candidates.append((other, idx))
+    request = review["request"]
+    for group in plan_repairs(candidates, request.project_root or get_project_root()):
+        if finding_index in group.indices:
+            return [(i, f) for i, f in group.items if i != finding_index]
+    return []
+
+
+async def _repair(
+    review_id: str,
+    review: dict,
+    finding_index: int,
+    finding: Finding,
+    related: list[tuple[int, Finding]],
+) -> None:
     request = review["request"]
     start = time.time()
     await emit_event("agent_started", {
@@ -71,6 +102,7 @@ async def _repair(review_id: str, review: dict, finding_index: int, finding: Fin
             diff=request.diff,
             changed_files=request.changed_files or [finding.file],
             project_path=request.project_root or get_project_root(),
+            related=related,
         )
     except Exception as e:
         logger.error(f"On-demand repair failed: {e}")
@@ -83,10 +115,13 @@ async def _repair(review_id: str, review: dict, finding_index: int, finding: Fin
         })
         return
 
-    repairs = [r for r in review["repair_results"] if r.finding_index != finding_index]
+    # A working patch replaces every repair it now covers. A failed one only
+    # replaces this finding's own repair, so verified fixes are not lost.
+    replaced = set(result.finding_indices or [finding_index]) if result.status.value != "failed" else {finding_index}
+    repairs = [r for r in review["repair_results"] if not any(r.covers(i) for i in replaced)]
     repairs.append(result)
     review["repair_results"] = sorted(repairs, key=lambda r: r.finding_index)
-    history_store.update_repair(review_id, result)
+    history_store.replace_repairs(review_id, review["repair_results"])
 
     await emit_event("agent_completed", {
         "agent": "repair",
