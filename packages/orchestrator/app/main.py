@@ -28,6 +28,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from typing import Optional
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings, get_project_root
@@ -41,6 +42,7 @@ from app.models.agent_models import (
 )
 from app.agents.review_runner import run_review, get_review, cancel_review, active_reviews
 from app.agents import on_demand_repair
+from app.agents import batch_apply
 from app.integrations import llm_cache
 from app import history_store
 from app.agents import fix_applicator
@@ -531,6 +533,33 @@ async def clear_cache():
     """Delete all cached LLM replies; the next review calls the LLM again."""
     removed = llm_cache.clear()
     return {"success": True, **removed}
+
+
+class ApplyAllRequest(BaseModel):
+    review_id: str
+    include_unverified: bool = False
+    only: Optional[list[int]] = None
+    dry_run: bool = True
+
+
+@app.post("/api/fix/apply-all", tags=["Fix"])
+async def apply_all_fixes(request: ApplyAllRequest):
+    """
+    Check (dry_run, the default) or apply every verified fix of a review in
+    one step: either all of them land in your files or nothing changes.
+    """
+    review = get_review(request.review_id)
+    if not review:
+        return {"success": False, "dry_run": request.dry_run,
+                "message": f"Review '{request.review_id}' not found.", "outcomes": [], "files_changed": []}
+    result = await batch_apply.apply_all(
+        review.get("repair_results", []),
+        get_project_root() or ".",
+        include_unverified=request.include_unverified,
+        only=request.only,
+        dry_run=request.dry_run,
+    )
+    return result.to_dict()
 
 
 # ─── Settings API ───
