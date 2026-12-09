@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Activity, LayoutGrid, Moon, Settings, ShieldAlert, Sun, Wrench } from "lucide-react";
 import { getOrchestratorHost } from "../../lib/config";
 import { useTheme } from "../../lib/theme";
@@ -31,6 +31,9 @@ export function Sidebar({
   findingsCount: number;
 }) {
   const { theme, toggle } = useTheme();
+  // Read on the client: the server render can't see ?api= or saved settings
+  const [host, setHost] = useState("");
+  useEffect(() => setHost(getOrchestratorHost()), []);
 
   return (
     <nav className={styles.sidebar} aria-label="Main">
@@ -65,7 +68,7 @@ export function Sidebar({
             <span className={ui.dot} style={{ background: isConnected ? "var(--ok)" : "var(--crit)" }} />
             {isConnected ? "Orchestrator online" : "Orchestrator offline"}
           </div>
-          <div className={styles.host} suppressHydrationWarning>{getOrchestratorHost()}</div>
+          <div className={styles.host}>{host}</div>
         </div>
         <button type="button" className={styles.themeToggle} onClick={toggle} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
           {theme === "dark" ? <Sun size={16} aria-hidden /> : <Moon size={16} aria-hidden />}
