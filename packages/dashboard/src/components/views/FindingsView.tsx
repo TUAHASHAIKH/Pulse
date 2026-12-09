@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Copy, Flag, ShieldCheck, Wrench } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { getOrchestratorUrl } from "../../lib/config";
-import { agentLabel, duration, sourceLabel } from "../../lib/format";
+import { agentLabel, duration, sourceLabel, timeAgo } from "../../lib/format";
 import type { AgentFinding, usePulseSocket } from "../../lib/socket";
 import ui from "../ui/ui.module.css";
 import styles from "./Findings.module.css";
@@ -20,7 +20,7 @@ export function FindingsView({
   pulse: Pulse;
   onOpenRepair: (findingIndex: number) => void;
 }) {
-  const { agentFindings, currentReview, suppressedCount, latestRepairs } = pulse;
+  const { agentFindings, currentReview, suppressedCount, latestRepairs, repairsRunning } = pulse;
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const [selected, setSelected] = useState<number | null>(null);
 
@@ -69,7 +69,7 @@ export function FindingsView({
   return (
     <div className={ui.page}>
       <PageHeader
-        crumb={`review ${currentReview.reviewId.slice(0, 8)} · ${sourceLabel(currentReview.source)}`}
+        crumb={`review ${currentReview.reviewId.slice(0, 8)} · ${sourceLabel(currentReview.source)}${currentReview.saved ? ` · saved ${timeAgo(currentReview.completedAt ?? 0)}` : ""}`}
         title="Findings"
         meta={
           <>
@@ -155,7 +155,9 @@ export function FindingsView({
               key={finding.index}
               finding={finding}
               reviewId={currentReview.reviewId}
-              hasRepair={latestRepairs.some((r) => r.finding_index === finding.index)}
+              repairStatus={latestRepairs.find((r) => r.finding_index === finding.index)?.status}
+              repairing={repairsRunning.has(finding.index)}
+              canRepair={!currentReview.isActive && !currentReview.cancelled}
               onOpenRepair={() => onOpenRepair(finding.index)}
             />
           )}
@@ -170,14 +172,20 @@ export function FindingsView({
 function FindingDetail({
   finding,
   reviewId,
-  hasRepair,
+  repairStatus,
+  repairing,
+  canRepair,
   onOpenRepair,
 }: {
   finding: AgentFinding;
   reviewId: string;
-  hasRepair: boolean;
+  repairStatus?: string;
+  repairing: boolean;
+  canRepair: boolean;
   onOpenRepair: () => void;
 }) {
+  const hasRepair = repairStatus !== undefined;
+  const repairFailed = repairStatus === "failed";
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -214,6 +222,24 @@ function FindingDetail({
       setBusy(false);
     }
   };
+
+  const [repairNote, setRepairNote] = useState<string | null>(null);
+  const requestRepair = async () => {
+    setNote(null);
+    try {
+      const res = await fetch(`${getOrchestratorUrl()}/api/repair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ review_id: reviewId, finding_index: finding.index }),
+      });
+      const data = await res.json();
+      setRepairNote(data.message || (data.success ? "Repair started" : "Could not start the repair"));
+    } catch (err) {
+      setRepairNote(`Could not reach the orchestrator: ${err}`);
+    }
+  };
+  // The repair note only matters until the repair shows up
+  const shownNote = note ?? (repairNote && (repairing || !hasRepair) ? repairNote : null);
 
   const evidence = (finding.evidence || "").split("\n").filter((l) => l.trim() !== "");
   const fix = (finding.suggested_fix || "").replace(/\s+$/, "");
@@ -272,9 +298,26 @@ function FindingDetail({
 
       <div className={styles.actions}>
         {hasRepair && (
-          <button type="button" className={ui.btnPrimary} onClick={onOpenRepair}>
+          <button type="button" className={repairFailed ? ui.btn : ui.btnPrimary} onClick={onOpenRepair}>
             <Wrench size={16} aria-hidden /> View repair
           </button>
+        )}
+        {repairing ? (
+          <button type="button" className={ui.btnPrimary} disabled>
+            <Wrench size={16} aria-hidden /> Repairing in sandbox…
+          </button>
+        ) : (
+          canRepair &&
+          (!hasRepair || repairFailed) && (
+            <button
+              type="button"
+              className={hasRepair ? ui.btn : ui.btnPrimary}
+              onClick={requestRepair}
+              title="Write a fix and test it in a Docker sandbox"
+            >
+              <Wrench size={16} aria-hidden /> {repairFailed ? "Try repair again" : "Repair in sandbox"}
+            </button>
+          )
         )}
         {fix && (
           <button type="button" className={ui.btn} onClick={() => copy(stripDiff(fix, fixIsDiff), "Fix")}>
@@ -288,9 +331,9 @@ function FindingDetail({
           <Flag size={16} aria-hidden /> {busy ? "Saving…" : "Mark false positive"}
         </button>
       </div>
-      {note && (
+      {shownNote && (
         <div className={styles.note} role="status">
-          {note}
+          {shownNote}
         </div>
       )}
     </article>
