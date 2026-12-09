@@ -1,8 +1,9 @@
 "use client";
 
 import { useRef, useEffect, useCallback } from "react";
-import { AGENT_REGISTRY, ORCHESTRATOR_CONFIG } from "../../lib/agents";
+import { AGENT_REGISTRY } from "../../lib/agents";
 import type { AgentRuntimeState } from "../../lib/socket";
+import { cssVar, onThemeChange } from "../../lib/theme";
 import styles from "./NeuralGraph.module.css";
 
 interface NeuralGraphProps {
@@ -26,6 +27,48 @@ interface Particle {
   nodeIndex: number;
 }
 
+/** Theme colours, read from CSS variables (see globals.css). */
+interface Palette {
+  node: string;
+  line: string;
+  lineDim: string;
+  text: string;
+  textDim: string;
+  orch: string;
+  ok: string;
+  crit: string;
+  accent: string;
+  agents: Record<string, string>;
+  mono: string;
+  sans: string;
+}
+
+function readPalette(): Palette {
+  const agents: Record<string, string> = {};
+  for (const a of AGENT_REGISTRY) agents[a.id] = cssVar(`--agent-${a.id}`, a.color);
+  return {
+    node: cssVar("--graph-node", "#08090b"),
+    line: cssVar("--graph-line", "#4b5563"),
+    lineDim: cssVar("--graph-line-dim", "#2f353d"),
+    text: cssVar("--graph-text", "#e6eaf0"),
+    textDim: cssVar("--graph-text-dim", "#7a8594"),
+    orch: cssVar("--agent-orchestrator", "#a855f7"),
+    ok: cssVar("--ok", "#4ade80"),
+    crit: cssVar("--crit", "#f87171"),
+    accent: cssVar("--accent", "#3ee0cf"),
+    agents,
+    mono: cssVar("--font-jetbrains", "monospace"),
+    sans: cssVar("--font-inter", "system-ui"),
+  };
+}
+
+/** "#rrggbb" + alpha → rgba() */
+function withAlpha(hex: string, alpha: number): string {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!m) return hex;
+  return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
+}
+
 // Spring physics constants
 const SPRING_K = 0.012;
 const DAMPING = 0.88;
@@ -41,6 +84,7 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
   const nodesRef = useRef<PhysicsNode[]>([]);
   const frameRef = useRef<number>(0);
   const initRef = useRef(false);
+  const paletteRef = useRef<Palette | null>(null);
 
   // Drag interaction refs
   const draggedNodeRef = useRef<number | null>(null);
@@ -144,6 +188,8 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
 
     ensureNodes(width, height);
     tickPhysics(time);
+    if (!paletteRef.current) paletteRef.current = readPalette();
+    const pal = paletteRef.current;
 
     const nodes = nodesRef.current;
     const hub = nodes[0];
@@ -167,20 +213,21 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
       ctx.moveTo(hub.x, hub.y);
       ctx.quadraticCurveTo(midX + offsetX, midY + offsetY, node.x, node.y);
 
+      const agentColor = pal.agents[agentConfig.id];
       if (isError) {
-        ctx.strokeStyle = `rgba(239, 68, 68, ${0.4 + Math.sin(time * 8) * 0.3})`;
+        ctx.strokeStyle = withAlpha(pal.crit, 0.4 + Math.sin(time * 8) * 0.3);
         ctx.setLineDash([6, 8]);
       } else if (isActive) {
-        ctx.strokeStyle = `${agentConfig.color}`;
+        ctx.strokeStyle = agentColor;
         ctx.setLineDash([]);
       } else if (isCompleted) {
-        ctx.strokeStyle = "rgba(16, 185, 129, 0.6)";
+        ctx.strokeStyle = withAlpha(pal.ok, 0.6);
         ctx.setLineDash([]);
       } else if (isPlanned) {
-        ctx.strokeStyle = "rgba(107, 114, 128, 0.4)";
+        ctx.strokeStyle = pal.lineDim;
         ctx.setLineDash([4, 8]);
       } else {
-        ctx.strokeStyle = "rgba(107, 114, 128, 0.6)";
+        ctx.strokeStyle = pal.line;
         ctx.setLineDash([]);
       }
 
@@ -228,7 +275,7 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
       const py = (1 - t) ** 2 * hub.y + 2 * (1 - t) * t * (midY + offsetY) + t ** 2 * node.y;
 
       const alpha = Math.sin(t * Math.PI);
-      const color = AGENT_REGISTRY[p.nodeIndex].color;
+      const color = pal.agents[AGENT_REGISTRY[p.nodeIndex].id];
 
       ctx.beginPath();
       ctx.arc(px, py, 2, 0, Math.PI * 2);
@@ -251,8 +298,8 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
     const hubGlowR = isReviewActive ? 40 : 20;
 
     const hg = ctx.createRadialGradient(hub.x, hub.y, 0, hub.x, hub.y, 36 * hubPulse + hubGlowR);
-    hg.addColorStop(0, `rgba(168, 85, 247, ${isReviewActive ? 0.35 : 0.15})`);
-    hg.addColorStop(1, "rgba(0, 0, 0, 0)");
+    hg.addColorStop(0, withAlpha(pal.orch, isReviewActive ? 0.35 : 0.15));
+    hg.addColorStop(1, withAlpha(pal.orch, 0));
     ctx.beginPath();
     ctx.arc(hub.x, hub.y, 36 * hubPulse + hubGlowR, 0, Math.PI * 2);
     ctx.fillStyle = hg;
@@ -260,14 +307,14 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
 
     ctx.beginPath();
     ctx.arc(hub.x, hub.y, 32 * hubPulse, 0, Math.PI * 2);
-    ctx.fillStyle = "#0a0a0a";
-    ctx.strokeStyle = ORCHESTRATOR_CONFIG.color;
+    ctx.fillStyle = pal.node;
+    ctx.strokeStyle = pal.orch;
     ctx.lineWidth = 2.5;
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = "10px 'Press Start 2P', monospace";
-    ctx.fillStyle = ORCHESTRATOR_CONFIG.color;
+    ctx.font = `700 12px ${pal.mono}`;
+    ctx.fillStyle = pal.orch;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("ORCH", hub.x, hub.y);
@@ -293,6 +340,7 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
       const isError = state?.status === "error";
       const isPlanned = agentConfig.status === "planned";
       const isDragged = draggedNodeRef.current === node.agentIndex;
+      const agentColor = pal.agents[agentConfig.id];
 
       const baseR = 24;
       const R = isDragged ? baseR * 1.1 : baseR;
@@ -302,8 +350,9 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
       if (isActive || isCompleted || isDragged) {
         const glowSize = isDragged ? 32 : isActive ? 28 : 16;
         const gr = ctx.createRadialGradient(node.x, node.y, 0, node.x, node.y, R + glowSize);
-        gr.addColorStop(0, isDragged ? "rgba(255, 255, 255, 0.15)" : isActive ? agentConfig.colorDim : "rgba(16, 185, 129, 0.25)");
-        gr.addColorStop(1, "rgba(0, 0, 0, 0)");
+        const glow = isDragged ? pal.text : isActive ? agentColor : pal.ok;
+        gr.addColorStop(0, withAlpha(glow, isDragged ? 0.15 : isActive ? 0.2 : 0.22));
+        gr.addColorStop(1, withAlpha(glow, 0));
         ctx.beginPath();
         ctx.arc(node.x, node.y, (R + glowSize) * pulse, 0, Math.PI * 2);
         ctx.fillStyle = gr;
@@ -316,7 +365,7 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
         if (rp < 1) {
           ctx.beginPath();
           ctx.arc(node.x, node.y, R * (1 + rp * 1.5), 0, Math.PI * 2);
-          ctx.strokeStyle = agentConfig.color;
+          ctx.strokeStyle = agentColor;
           ctx.globalAlpha = (1 - rp) * 0.35;
           ctx.lineWidth = 1.5;
           ctx.stroke();
@@ -327,20 +376,20 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
       // Body
       ctx.beginPath();
       ctx.arc(node.x, node.y, R * pulse, 0, Math.PI * 2);
-      ctx.fillStyle = "#0a0a0a";
+      ctx.fillStyle = pal.node;
       if (isError) {
-        ctx.strokeStyle = `rgba(239, 68, 68, ${0.5 + Math.sin(time * 8) * 0.3})`;
+        ctx.strokeStyle = withAlpha(pal.crit, 0.5 + Math.sin(time * 8) * 0.3);
       } else if (isDragged) {
-        ctx.strokeStyle = "#ffffff";
+        ctx.strokeStyle = pal.text;
       } else if (isActive) {
-        ctx.strokeStyle = agentConfig.color;
+        ctx.strokeStyle = agentColor;
       } else if (isCompleted) {
-        ctx.strokeStyle = "#10b981";
+        ctx.strokeStyle = pal.ok;
       } else if (isPlanned) {
-        ctx.strokeStyle = "rgba(107, 114, 128, 0.4)";
+        ctx.strokeStyle = pal.lineDim;
         ctx.globalAlpha = 0.7;
       } else {
-        ctx.strokeStyle = "rgba(107, 114, 128, 0.7)";
+        ctx.strokeStyle = pal.line;
       }
       ctx.lineWidth = isActive || isDragged ? 2.5 : 1.5;
       ctx.fill();
@@ -348,37 +397,38 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
       ctx.globalAlpha = 1;
 
       // Short name
-      ctx.font = "8px 'Press Start 2P', monospace";
+      ctx.font = `700 11px ${pal.mono}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       if (isPlanned) ctx.globalAlpha = 0.6;
       ctx.fillStyle = isError
-        ? "#ef4444"
+        ? pal.crit
         : isDragged
-          ? "#ffffff"
+          ? pal.text
           : isActive
-            ? agentConfig.color
+            ? agentColor
             : isCompleted
-              ? "#10b981"
-              : "#d4d4d8";
+              ? pal.ok
+              : pal.text;
       ctx.fillText(agentConfig.shortName, node.x, node.y);
       ctx.globalAlpha = 1;
 
       // Status below
       if (state) {
-        ctx.font = "13px system-ui, sans-serif";
-        ctx.fillStyle = isError
-          ? "rgba(239, 68, 68, 0.95)"
+        ctx.font = `500 12px ${pal.mono}`;
+        ctx.fillStyle = isError ? pal.crit : isActive ? pal.accent : pal.ok;
+        const found = state.findingsCount ?? 0;
+        const label = isError
+          ? "error"
           : isActive
-            ? "rgba(0, 240, 255, 0.95)"
-            : "rgba(16, 185, 129, 0.95)";
-        const label = isError ? "ERROR" : isActive ? "SCANNING" : `${state.duration?.toFixed(1)}s`;
+            ? "scanning"
+            : `${state.duration != null ? state.duration.toFixed(1) + "s" : "done"}${agentConfig.id === "repair" ? "" : ` · ${found}`}`;
         ctx.fillText(label, node.x, node.y + baseR + 20);
       }
 
       // Name above
-      ctx.font = "14px system-ui, sans-serif";
-      ctx.fillStyle = isPlanned ? "rgba(161, 161, 170, 0.7)" : isDragged ? "#ffffff" : "rgba(244, 244, 245, 0.9)";
+      ctx.font = `500 14px ${pal.sans}`;
+      ctx.fillStyle = isPlanned ? pal.textDim : pal.text;
       ctx.fillText(agentConfig.name.replace(" Agent", ""), node.x, node.y - baseR - 16);
     });
 
@@ -403,6 +453,9 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
     };
 
     resize();
+    const stopThemeWatch = onThemeChange(() => {
+      paletteRef.current = readPalette();
+    });
     const observer = new ResizeObserver(resize);
     observer.observe(container);
 
@@ -471,6 +524,7 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
     return () => {
       cancelAnimationFrame(frameRef.current);
       observer.disconnect();
+      stopThemeWatch();
       canvas.removeEventListener("mousemove", handleMouseMove);
       canvas.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("mouseup", handleMouseUp);
