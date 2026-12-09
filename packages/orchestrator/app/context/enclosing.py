@@ -124,6 +124,18 @@ def _merge(regions: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
+def enclosing_function(file_path: str, source: str, line: int) -> tuple[int, int] | None:
+    """1-based inclusive (start, end) of the smallest function/class around `line`, if found."""
+    ext = Path(file_path).suffix.lower()
+    if ext == ".py":
+        regions = _python_regions(source, [line])
+    elif ext in BRACE_EXTS:
+        regions = _brace_regions(source.splitlines(), [line])
+    else:
+        return None
+    return regions[0] if regions else None
+
+
 def enclosing_regions(file_path: str, source: str, added_lines: list[int]) -> list[tuple[int, int]]:
     """1-based inclusive (start, end) regions worth showing for these added lines."""
     if not added_lines:
