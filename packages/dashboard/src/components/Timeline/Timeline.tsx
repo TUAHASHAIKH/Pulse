@@ -64,6 +64,9 @@ const EVENT_CONFIG: Record<
     label: "FAILED",
     colorVar: "var(--nx-red)",
   },
+  static_analysis_completed: { icon: <Terminal size={14} />, label: "STATIC", colorVar: "var(--nx-cyan)" },
+  findings_suppressed: { icon: <ShieldCheck size={14} />, label: "SUPPRESSED", colorVar: "var(--nx-text-ghost)" },
+  fix_delivered: { icon: <ShieldCheck size={14} />, label: "FIX", colorVar: "var(--nx-emerald)" },
 };
 
 function TimelineNode({ event }: { event: PulseEvent }) {

@@ -19,6 +19,38 @@ export interface Finding {
   suggested_fix?: string;
   confidence?: number;
   evidence?: string;
+  /** "llm" or "static" (ruff, bandit, secrets scanner, syntax check) */
+  source?: string;
+  /** e.g. "bandit:B608" when a static tool raised or confirmed it */
+  rule_id?: string | null;
+}
+
+/** A finding together with the agent that reported it. */
+export interface AgentFinding extends Finding {
+  agent: string;
+  /** Position across all agents' findings, as the backend numbers repairs. */
+  index: number;
+}
+
+export interface StaticAnalysisSummary {
+  findings_count: number;
+  auto_reported: number;
+  tools_run: string[];
+  tools_unavailable: string[];
+  files_scanned: number;
+  duration: number;
+}
+
+/** One finished review in this dashboard session. */
+export interface ReviewSummary {
+  reviewId: string;
+  source: string;
+  completedAt: number;
+  critical: number;
+  warning: number;
+  info: number;
+  agentErrors: number;
+  durationSeconds: number;
 }
 
 export interface AgentResult {
@@ -61,7 +93,10 @@ export interface PulseEvent {
     | "repair_started"
     | "repair_attempt"
     | "repair_succeeded"
-    | "repair_failed";
+    | "repair_failed"
+    | "static_analysis_completed"
+    | "findings_suppressed"
+    | "fix_delivered";
   payload: Record<string, any>;
 }
 
@@ -135,6 +170,9 @@ export function usePulseSocket() {
     socketInstance.on("repair_attempt", (data) => addEvent("repair_attempt", data));
     socketInstance.on("repair_succeeded", (data) => addEvent("repair_succeeded", data));
     socketInstance.on("repair_failed", (data) => addEvent("repair_failed", data));
+    socketInstance.on("static_analysis_completed", (data) => addEvent("static_analysis_completed", data));
+    socketInstance.on("findings_suppressed", (data) => addEvent("findings_suppressed", data));
+    socketInstance.on("fix_delivered", (data) => addEvent("fix_delivered", data));
 
     setSocket(socketInstance);
 
@@ -181,13 +219,10 @@ export function usePulseSocket() {
               : "completed",
           startedAt: existing?.startedAt,
           completedAt: event.timestamp,
-          duration: event.payload?.duration || existing?.duration || 1.4,
-          findingsCount: event.payload?.findings_count || 1,
+          duration: event.payload?.duration ?? existing?.duration,
+          findingsCount: event.payload?.findings_count ?? 0,
           error: event.payload?.error,
-          summary:
-            event.payload?.summary ||
-            event.payload?.explanation ||
-            "Generated repair patch in sandbox",
+          summary: event.payload?.summary || event.payload?.explanation,
         });
       }
     }
@@ -341,9 +376,66 @@ export function usePulseSocket() {
     return matchingEvents.flatMap((e) => (e.payload.repair_results || []) as RepairResult[]);
   }, [events, currentReviewId]);
 
+  /* ─── Derived: events of the current (latest) review only ─── */
+  const currentEvents = useMemo((): PulseEvent[] => {
+    const idx = events.findIndex((e) => e.type === "review_started");
+    return idx === -1 ? [] : events.slice(0, idx + 1);
+  }, [events]);
+
+  const staticAnalysis = useMemo((): StaticAnalysisSummary | null => {
+    const e = currentEvents.find((ev) => ev.type === "static_analysis_completed");
+    return e ? (e.payload as StaticAnalysisSummary) : null;
+  }, [currentEvents]);
+
+  const suppressedCount = useMemo(
+    () =>
+      currentEvents
+        .filter((e) => e.type === "findings_suppressed")
+        .reduce((n, e) => n + (e.payload?.count || 0), 0),
+    [currentEvents]
+  );
+
+  /* ─── Derived: findings tagged with their agent ─── */
+  const agentFindings = useMemo((): AgentFinding[] => {
+    const out: AgentFinding[] = [];
+    let index = 0;
+    for (const r of currentReview?.results || []) {
+      for (const f of r.findings || []) {
+        out.push({ ...f, agent: r.agent_name, index });
+        index += 1;
+      }
+    }
+    return out;
+  }, [currentReview]);
+
+  /* ─── Derived: reviews finished in this session (newest first) ─── */
+  const reviewHistory = useMemo((): ReviewSummary[] => {
+    return events
+      .filter((e) => e.type === "review_completed")
+      .map((e) => {
+        const results: AgentResult[] = e.payload.results || [];
+        const all = results.flatMap((r) => r.findings || []);
+        return {
+          reviewId: e.payload.review_id,
+          source: e.payload.source,
+          completedAt: e.timestamp,
+          critical: all.filter((f) => f.severity === "critical").length,
+          warning: all.filter((f) => f.severity === "warning").length,
+          info: all.filter((f) => f.severity === "info").length,
+          agentErrors: results.filter((r) => r.error).length,
+          durationSeconds: Math.max(0, ...results.map((r) => r.duration_seconds || 0)),
+        };
+      });
+  }, [events]);
+
   return {
     socket,
     isConnected,
+    currentEvents,
+    staticAnalysis,
+    suppressedCount,
+    agentFindings,
+    reviewHistory,
     events,
     clearEvents,
     agentStates,
