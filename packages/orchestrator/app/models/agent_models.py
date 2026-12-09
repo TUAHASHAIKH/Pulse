@@ -173,6 +173,15 @@ class Finding(BaseModel):
         default=None,
         description="Tool rule that flagged it, e.g. 'ruff:F821' or 'bandit:B608'"
     )
+    also_reported_by: list[str] = Field(
+        default_factory=list,
+        description="Other agents that reported the same issue (their copies were removed by dedup)"
+    )
+    related_group: Optional[str] = Field(
+        default=None,
+        description="Shared by different findings on the same lines (e.g. 'app/users.py:9-11'); "
+                    "their fixes are made together"
+    )
 
 
 class AgentResult(BaseModel):
