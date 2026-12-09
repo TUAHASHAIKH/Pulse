@@ -17,12 +17,13 @@ Safety rules:
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Optional
 
 from app.context.diff_parser import ParsedDiff
-from app.models.agent_models import AgentResult, Severity
+from app.models.agent_models import AgentResult, Finding, Severity
 from app.static_analysis import tools
 from app.static_analysis.models import StaticFinding, StaticReport
 from app.static_analysis.secrets_scanner import scan_secrets
@@ -171,13 +172,82 @@ def format_signals(findings: list[StaticFinding], agent: str) -> str:
     return "\n".join(lines)
 
 
-# ─── Guaranteed findings ───
+# ─── Anchoring + guaranteed findings ───
+
+_BACKTICK_IDENT = re.compile(r"`([A-Za-z_][A-Za-z0-9_\.]*)`")
+
+
+def _same_issue(sf: StaticFinding, f: Finding) -> bool:
+    """
+    Does an LLM finding describe the same issue as a tool result?
+    Same category, or it names the identifier the tool complained about
+    (ruff: "Undefined name `total`"). Proximity alone is NOT enough: a
+    nearby finding may be about something else entirely.
+    """
+    if f.category.lower() == sf.category:
+        return True
+    text = f"{f.title} {f.explanation} {f.evidence}"
+    for ident in _BACKTICK_IDENT.findall(sf.message):
+        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(ident)}(?![A-Za-z0-9_])", text):
+            return True
+    return False
+
+
+def _resolve(parsed: Optional[ParsedDiff], path: str) -> str:
+    return parsed.resolve_file(path) if parsed else path
+
+
+def anchor_llm_findings(
+    results: list[AgentResult],
+    static_findings: list[StaticFinding],
+    parsed: Optional[ParsedDiff] = None,
+) -> int:
+    """
+    Tools report exact lines; LLMs are often off by a few. When an LLM finding
+    matches a nearby tool result (same agent, within COVER_LINE_DISTANCE lines,
+    same issue), move it onto the tool's exact line and attach the rule id.
+    For guaranteed (auto_report) results the tool's category and evidence win
+    too. The LLM's title, explanation and suggested fix are kept.
+    """
+    anchored = 0
+    for result in results:
+        for f in result.findings:
+            if f.source != "llm":
+                continue
+            file = _resolve(parsed, f.file)
+            candidates = [
+                sf for sf in static_findings
+                if sf.agent == result.agent_name
+                and _resolve(parsed, sf.file) == file
+                and abs(sf.line - f.line) <= COVER_LINE_DISTANCE
+                and _same_issue(sf, f)
+            ]
+            if not candidates:
+                continue
+            sf = min(candidates, key=lambda s: (abs(s.line - f.line), not s.auto_report))
+            if f.line != sf.line:
+                anchored += 1
+            f.line = sf.line
+            f.rule_id = f"{sf.tool}:{sf.rule_id}"
+            if sf.auto_report:
+                f.category = sf.category
+                if sf.evidence:
+                    f.evidence = sf.evidence
+                if SEVERITY_RANK.get(sf.severity, 0) > SEVERITY_RANK.get(f.severity, 0):
+                    f.severity = sf.severity
+    if anchored:
+        logger.info(f"Moved {anchored} LLM finding(s) onto the exact line reported by a tool")
+    return anchored
+
 
 def _covered(sf: StaticFinding, result: AgentResult, parsed: Optional[ParsedDiff]) -> bool:
-    target = parsed.resolve_file(sf.file) if parsed else sf.file
+    """Already reported = a finding on the tool's exact line about the same issue."""
+    target = _resolve(parsed, sf.file)
+    tag = f"{sf.tool}:{sf.rule_id}"
     for f in result.findings:
-        same_file = (parsed.resolve_file(f.file) if parsed else f.file) == target
-        if same_file and abs(f.line - sf.line) <= COVER_LINE_DISTANCE:
+        if _resolve(parsed, f.file) != target or f.line != sf.line:
+            continue
+        if f.rule_id == tag or _same_issue(sf, f):
             return True
     return False
 
@@ -188,10 +258,12 @@ def merge_static_findings(
     parsed: Optional[ParsedDiff] = None,
 ) -> list[AgentResult]:
     """
-    Add each auto-report static finding to its agent's result unless that agent
-    already reported something on (about) the same line. Creates the agent's
-    result if the agent was not routed or crashed.
+    First anchor LLM findings onto exact tool lines, then add each auto-report
+    static finding to its agent's result unless that agent already reported the
+    same issue on that line. Creates the agent's result if the agent was not
+    routed or crashed.
     """
+    anchor_llm_findings(results, static_findings, parsed)
     by_agent = {r.agent_name: r for r in results}
     merged = list(results)
     added = 0

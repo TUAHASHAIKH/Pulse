@@ -136,9 +136,46 @@ def test_merge_adds_missed_and_skips_covered():
     results = [AgentResult(agent_name="code_quality", findings=[_llm_finding(20)], summary="")]
     merged = merge_static_findings(results, [_sf(line=4), _sf(line=21), _sf(line=30, auto=False)])
     lines = sorted(f.line for f in merged[0].findings)
-    assert lines == [4, 20]  # 21 is covered by the LLM's line 20; hints never merged
+    # the LLM's line-20 finding is the same issue as the tool's line 21 →
+    # moved onto 21 (not duplicated); line 4 was missed → added; hints never merged
+    assert lines == [4, 21]
     added = [f for f in merged[0].findings if f.source == "static"]
-    assert added[0].rule_id == "ruff:F821"
+    assert len(added) == 1 and added[0].rule_id == "ruff:F821"
+
+
+def test_nearby_unrelated_llm_finding_does_not_hide_tool_result():
+    """
+    Reproduces the benchmark failure: ruff says undefined `total` on line 10;
+    the LLM reported it on line 8 as a 'syntax-error' and an unused `totl` on
+    line 7. The undefined-name finding must end up on line 10 as a bug, and
+    the `totl` finding must not be mistaken for it.
+    """
+    f821 = StaticFinding(
+        tool="ruff", rule_id="F821", agent="code_quality", category="bug",
+        severity=Severity.WARNING, confidence=0.95, file="cart/pricing.py", line=10,
+        message="Undefined name `total`", evidence="return total * (1 - discount)", auto_report=True,
+    )
+    f841 = StaticFinding(
+        tool="ruff", rule_id="F841", agent="code_quality", category="dead-code",
+        severity=Severity.INFO, confidence=0.7, file="cart/pricing.py", line=9,
+        message="Local variable `totl` is assigned to but never used", auto_report=False,
+    )
+    llm_undefined = Finding(
+        file="cart/pricing.py", line=8, severity=Severity.CRITICAL, category="syntax-error",
+        title="Undefined variable 'total' used in return statement", explanation="", confidence=0.9,
+    )
+    llm_unused = Finding(
+        file="cart/pricing.py", line=7, severity=Severity.INFO, category="dead-code",
+        title="Variable 'totl' assigned but never used", explanation="", confidence=0.8,
+    )
+    results = [AgentResult(agent_name="code_quality", findings=[llm_undefined, llm_unused], summary="")]
+    merged = merge_static_findings(results, [f821, f841])
+    by_line = {f.line: f for f in merged[0].findings}
+    assert sorted(by_line) == [9, 10]
+    assert by_line[10].category == "bug" and by_line[10].rule_id == "ruff:F821"
+    assert by_line[10].severity == Severity.CRITICAL  # never downgraded
+    assert by_line[10].source == "llm"  # LLM's explanation kept, no duplicate added
+    assert by_line[9].category == "dead-code" and by_line[9].rule_id == "ruff:F841"
 
 
 def test_merge_creates_result_for_agent_that_did_not_run():
