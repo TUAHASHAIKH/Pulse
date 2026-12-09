@@ -1,0 +1,177 @@
+"""
+Pulse Orchestrator — Review history
+
+Every finished (or cancelled) review is saved as one JSON file so the
+dashboard can list past reviews and fixes can still be applied after a
+restart:
+
+    .pulse/history/<review_id>.json
+
+Everything stays on this machine. `.pulse/` is git-ignored by `pulse init`,
+and the stored diff is secret-redacted first, the same way it is before an
+LLM call. Only the newest HISTORY_LIMIT reviews are kept.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any, Iterable, Optional
+
+from app.utils.logger import setup_logger
+
+logger = setup_logger("pulse.history")
+
+HISTORY_VERSION = 1
+HISTORY_LIMIT = 200
+_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _history_dir() -> Optional[Path]:
+    try:
+        from app.settings_store import _get_settings_path
+        return _get_settings_path().parent / "history"
+    except Exception:
+        return None
+
+
+def _path(review_id: str) -> Optional[Path]:
+    if not _ID_RE.match(review_id or ""):
+        return None  # never let an id become a path outside the folder
+    root = _history_dir()
+    return root / f"{review_id}.json" if root else None
+
+
+def _dump(items: Iterable[Any]) -> list[dict]:
+    return [i.model_dump(mode="json") if hasattr(i, "model_dump") else i for i in items]
+
+
+def _redact(diff: str) -> str:
+    if not diff:
+        return ""
+    try:
+        from app.static_analysis.secrets_scanner import redact_secrets
+        return redact_secrets(diff)[0]
+    except Exception:
+        return ""  # if redaction fails, store no diff rather than a raw one
+
+
+def _write(path: Path, record: dict) -> bool:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError as e:
+        logger.warning(f"Could not save review history: {e}")
+        return False
+
+
+def _prune(root: Path) -> None:
+    files = sorted(root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in files[HISTORY_LIMIT:]:
+        old.unlink(missing_ok=True)
+
+
+def save_review(
+    review_id: str,
+    *,
+    status: str,
+    request: Any,
+    started_at: float,
+    results: Iterable[Any] = (),
+    repair_results: Iterable[Any] = (),
+    message: str = "",
+) -> bool:
+    """Save (or overwrite) one review. Returns False if it could not be written."""
+    path = _path(review_id)
+    if not path:
+        return False
+    source = getattr(request, "source", "")
+    record = {
+        "version": HISTORY_VERSION,
+        "review_id": review_id,
+        "status": status,
+        "source": getattr(source, "value", source) or "",
+        "repo": getattr(request, "repo", None),
+        "pr_number": getattr(request, "pr_number", None),
+        "project_root": getattr(request, "project_root", None),
+        "changed_files": list(getattr(request, "changed_files", None) or []),
+        "diff": _redact(getattr(request, "diff", "") or ""),
+        "started_at": started_at,
+        "completed_at": time.time(),
+        "message": message,
+        "results": _dump(results),
+        "repair_results": _dump(repair_results),
+    }
+    ok = _write(path, record)
+    if ok:
+        _prune(path.parent)
+    return ok
+
+
+def load_review(review_id: str) -> Optional[dict]:
+    path = _path(review_id)
+    if not path or not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def update_repair(review_id: str, repair: Any) -> bool:
+    """Add or replace one repair result in a saved review."""
+    record = load_review(review_id)
+    path = _path(review_id)
+    if record is None or path is None:
+        return False
+    data = _dump([repair])[0]
+    repairs = [r for r in record.get("repair_results", []) if r.get("finding_index") != data.get("finding_index")]
+    repairs.append(data)
+    record["repair_results"] = sorted(repairs, key=lambda r: r.get("finding_index", 0))
+    return _write(path, record)
+
+
+def summarize(record: dict) -> dict:
+    """The small shape the dashboard lists: counts, not findings."""
+    results = record.get("results", [])
+    findings = [f for r in results for f in r.get("findings", [])]
+    repairs = record.get("repair_results", [])
+    started = record.get("started_at") or 0
+    completed = record.get("completed_at") or started
+    return {
+        "review_id": record.get("review_id", ""),
+        "status": record.get("status", "completed"),
+        "source": record.get("source", ""),
+        "repo": record.get("repo"),
+        "pr_number": record.get("pr_number"),
+        "started_at": started,
+        "completed_at": completed,
+        "duration_seconds": round(max(0.0, completed - started), 2),
+        "critical": sum(1 for f in findings if f.get("severity") == "critical"),
+        "warning": sum(1 for f in findings if f.get("severity") == "warning"),
+        "info": sum(1 for f in findings if f.get("severity") == "info"),
+        "agent_errors": sum(1 for r in results if r.get("error")),
+        "repairs_verified": sum(1 for r in repairs if r.get("status") == "succeeded"),
+        "repairs_total": len(repairs),
+    }
+
+
+def list_reviews(limit: int = 50) -> list[dict]:
+    """Newest first."""
+    root = _history_dir()
+    if not root or not root.is_dir():
+        return []
+    out = []
+    for path in root.glob("*.json"):
+        try:
+            out.append(summarize(json.loads(path.read_text(encoding="utf-8"))))
+        except (OSError, json.JSONDecodeError):
+            continue
+    out.sort(key=lambda s: s["completed_at"], reverse=True)
+    return out[: max(1, limit)]
