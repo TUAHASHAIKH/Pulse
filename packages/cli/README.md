@@ -71,6 +71,7 @@ This launches both the **Python Orchestrator API** (`http://localhost:8000`) and
 | `pulse review --pr owner/repo#123` | Review a remote GitHub Pull Request |
 | `pulse status` | Display a health check table of all Pulse components |
 | `pulse stop` | Gracefully shut down running Pulse background processes |
+| `pulse cache status` / `pulse cache clear` | Show or delete the cached LLM replies in `.pulse/cache/llm` |
 
 ---
 
