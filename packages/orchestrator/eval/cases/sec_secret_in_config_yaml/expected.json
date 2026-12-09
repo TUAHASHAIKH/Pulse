@@ -1,0 +1,13 @@
+{
+  "description": "API key committed in a YAML config \u2014 a config-only change routes no LLM reviewers",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "config/service.yaml",
+      "line": 6,
+      "categories": [
+        "hardcoded-secret"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+service:
+  name: billing
+  region: eu-west-1
+  timeout_seconds: 30

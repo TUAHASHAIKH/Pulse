@@ -45,6 +45,7 @@ if str(ORCH_ROOT) not in sys.path:
 from eval.scoring import CaseScore, Counts, Expected, Predicted, score_case  # noqa: E402
 
 AGENT_PROMPT_KEYS = ["security", "performance", "code_quality", "repair"]
+STATIC_ENABLED = True
 
 
 # ─── Case loading ───
@@ -149,6 +150,8 @@ class CaseRun:
     seconds: float
     agents_run: list[str]
     errors: list[str]
+    static_auto: int = 0
+    static_hints: int = 0
 
 
 async def run_case(case: Case) -> CaseRun:
@@ -190,6 +193,8 @@ async def run_case(case: Case) -> CaseRun:
         seconds=round(time.time() - start, 2),
         agents_run=agents_run,
         errors=[r.error for r in raw_results if r.error],
+        static_auto=sum(1 for f in state.get("static_findings") or [] if f["auto_report"]),
+        static_hints=sum(1 for f in state.get("static_findings") or [] if not f["auto_report"]),
     )
 
 
@@ -238,7 +243,8 @@ def report(runs: list[CaseRun], out_path: Path) -> Counts:
         s = run.score.overall
         flag = "OK  " if s.fp == 0 and s.fn == 0 else "MISS"
         print(f"  [{flag}] {run.case.id:32s} tp {s.tp} fp {s.fp} fn {s.fn}  "
-              f"{run.seconds:5.1f}s {run.tokens:6d} tok  agents={','.join(run.agents_run) or '-'}")
+              f"{run.seconds:5.1f}s {run.tokens:6d} tok  agents={','.join(run.agents_run) or '-'}"
+              + (f"  static={run.static_auto}+{run.static_hints}h" if STATIC_ENABLED else ""))
         for e in run.score.false_negatives:
             print(f"         missed   {e.agent:12s} {e.file}:{e.line} {e.categories}")
         for p in run.score.false_positives:
@@ -248,7 +254,7 @@ def report(runs: list[CaseRun], out_path: Path) -> Counts:
     print("-" * 78)
     for agent in sorted(by_agent):
         print(f"  {agent:14s} {_fmt(by_agent[agent])}")
-    print(f"  {'OVERALL':14s} {_fmt(overall)}")
+    print(f"  {'OVERALL':14s} {_fmt(overall)}   static analysis: {'on' if STATIC_ENABLED else 'off'}")
     total_tokens = sum(r.tokens for r in runs)
     total_secs = sum(r.seconds for r in runs)
     print(f"  tokens {total_tokens}   wall time (sum of cases) {total_secs:.1f}s")
@@ -260,6 +266,7 @@ def report(runs: list[CaseRun], out_path: Path) -> Counts:
         "provider": settings.llm_provider,
         "model": llm_client.resolve_model(settings.llm_provider.lower(), None),
         "prompt_sha256": _prompt_hashes(),
+        "static_analysis": STATIC_ENABLED,
         "overall": overall.as_dict(),
         "by_agent": {a: c.as_dict() for a, c in sorted(by_agent.items())},
         "total_tokens": total_tokens,
@@ -275,6 +282,8 @@ def report(runs: list[CaseRun], out_path: Path) -> Counts:
                 "missed": [e.__dict__ for e in r.score.false_negatives],
                 "false_positives": [p.__dict__ for p in r.score.false_positives],
                 "errors": r.errors,
+                "static_auto": r.static_auto,
+                "static_hints": r.static_hints,
             }
             for r in runs
         ],
@@ -308,6 +317,15 @@ async def main_async(args: argparse.Namespace) -> int:
         print("LLM_API_KEY is not set — run `pulse init` or export it (use --dry-run to only validate cases).")
         return 1
 
+    if args.no_static:
+        import app.graph.builder as builder
+        real_get_setting = builder.get_setting
+        builder.get_setting = lambda key, default=None: (
+            False if key == "static_analysis" else real_get_setting(key, default)
+        )
+    global STATIC_ENABLED
+    STATIC_ENABLED = not args.no_static
+
     sem = asyncio.Semaphore(args.concurrency)
 
     async def guarded(case: Case) -> CaseRun:
@@ -332,6 +350,8 @@ def main() -> None:
     parser.add_argument("--concurrency", type=int, default=2, help="cases run in parallel (default 2)")
     parser.add_argument("--out", help="report path (default eval/results/<timestamp>.json)")
     parser.add_argument("--min-f1", type=float, help="exit 1 if overall F1 is below this")
+    parser.add_argument("--no-static", action="store_true",
+                        help="disable the static-analysis stage (to measure what it adds)")
     args = parser.parse_args()
     # Windows consoles default to cp1252 and choke on arrows/dashes in output
     for stream in (sys.stdout, sys.stderr):

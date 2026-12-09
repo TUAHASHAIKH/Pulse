@@ -1,0 +1,6 @@
+service:
+  name: billing
+  region: eu-west-1
+  timeout_seconds: 30
+  payments:
+    api_key: "q8ZrT2mXv9LpW4nKc7Hd3JfBs6Yg"
