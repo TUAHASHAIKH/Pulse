@@ -6,7 +6,7 @@ import { LiveRunView } from "../components/views/LiveRunView";
 import { FindingsView } from "../components/views/FindingsView";
 import { RepairPanel } from "../components/RepairPanel/RepairPanel";
 import { SettingsPanel } from "../components/Settings/SettingsPanel";
-import { MetricsPanel } from "../components/Metrics/MetricsPanel";
+import { OverviewView } from "../components/views/OverviewView";
 import { getOrchestratorUrl } from "../lib/config";
 import { usePulseSocket } from "../lib/socket";
 import styles from "./page.module.css";
@@ -44,7 +44,9 @@ export default function Dashboard() {
         findingsCount={pulse.agentFindings.length}
       />
       <main className={styles.main}>
-        {view === "overview" && <MetricsPanel metrics={pulse.metrics} />}
+        {view === "overview" && (
+          <OverviewView pulse={pulse} onRunReview={runReview} onFullAudit={runFullAudit} onOpenFindings={() => setView("findings")} />
+        )}
         {view === "live" && (
           <LiveRunView pulse={pulse} onRunReview={runReview} onFullAudit={runFullAudit} onOpenFindings={() => setView("findings")} />
         )}
