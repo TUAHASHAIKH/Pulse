@@ -122,7 +122,7 @@ pulse/
 │   ├── dashboard/       # Next.js Real-Time UI (React 19 + Standalone Build)
 │   └── cli/             # npm CLI Package (Commander.js + Lifecycle Manager)
 ├── docs/
-│   └── agent-prompts/   # Versioned System Prompts for AI Agents
+│   └── agent-prompts/   # Pointer to the prompts (packages/orchestrator/app/prompts/)
 ├── infra/
 │   └── k8s/             # Kubernetes Deployment Manifests
 └── package.json         # Monorepo Root
