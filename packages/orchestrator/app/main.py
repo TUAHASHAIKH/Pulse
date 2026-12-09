@@ -26,7 +26,8 @@ import subprocess
 from pathlib import Path
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings, get_project_root
@@ -38,7 +39,10 @@ from app.models.agent_models import (
     FullAuditAPIRequest,
     FixApplicationRequest, FixApplicationResponse, FixDeliveryMethod,
 )
-from app.agents.review_runner import run_review, get_review
+from app.agents.review_runner import run_review, get_review, cancel_review, active_reviews
+from app.agents import on_demand_repair
+from app.integrations import llm_cache
+from app import history_store
 from app.agents import fix_applicator
 from app import settings_store, state_tracker
 from app.utils.logger import setup_logger
@@ -304,6 +308,8 @@ async def api_full_audit(request: FullAuditAPIRequest = FullAuditAPIRequest()):
 
         response = await run_review(review_request)
         review_id = response.review_id
+        if response.status == "cancelled":
+            return response
         all_results.extend(response.results)
         all_repairs.extend(response.repair_results)
 
@@ -470,6 +476,61 @@ async def commit_fix_to_branch(request: FixApplicationRequest):
         repo=repo,
         pr_number=pr_number,
     )
+
+
+# ─── Review history, cancel, on-demand repair, cache ───
+
+
+@app.get("/api/reviews", tags=["History"])
+async def list_reviews(limit: int = 50):
+    """Saved reviews from .pulse/history, newest first (counts only)."""
+    return {"reviews": history_store.list_reviews(limit), "active": active_reviews()}
+
+
+@app.get("/api/reviews/{review_id}", tags=["History"])
+async def get_saved_review(review_id: str):
+    """One saved review with its findings and repairs (diff left out)."""
+    record = history_store.load_review(review_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Review '{review_id}' not found")
+    record.pop("diff", None)
+    return record
+
+
+@app.post("/api/review/{review_id}/cancel", tags=["Review"])
+async def api_cancel_review(review_id: str):
+    """Stop a running review (agents, repairs and their sandboxes)."""
+    if cancel_review(review_id):
+        return {"success": True, "message": "Cancelling review"}
+    return {"success": False, "message": f"Review '{review_id}' is not running"}
+
+
+class RepairRequest(BaseModel):
+    review_id: str
+    finding_index: int
+
+
+@app.post("/api/repair", tags=["Fix"])
+async def api_repair_finding(request: RepairRequest):
+    """
+    Repair one finding of a finished review in the Docker sandbox.
+    Runs in the background; the result arrives as a repair_completed event.
+    """
+    started, message = on_demand_repair.start_repair(request.review_id, request.finding_index)
+    return {"success": started, "message": message}
+
+
+@app.get("/api/cache", tags=["Cache"])
+async def cache_stats():
+    """How many LLM replies are cached in .pulse/cache/llm and their size."""
+    return llm_cache.stats()
+
+
+@app.delete("/api/cache", tags=["Cache"])
+async def clear_cache():
+    """Delete all cached LLM replies; the next review calls the LLM again."""
+    removed = llm_cache.clear()
+    return {"success": True, **removed}
 
 
 # ─── Settings API ───
