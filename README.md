@@ -103,6 +103,21 @@ This launches both the **Python Orchestrator Backend** (`http://localhost:8000`)
 
 ---
 
+## 🔕 Silencing False Positives
+
+- **Inline:** add `pulse-ignore` in a comment on the flagged line or the line above.
+  Limit it to categories with `pulse-ignore[sql-injection, xss]`.
+  ```python
+  result = eval(expr)  # pulse-ignore[code-injection]
+  ```
+- **Whole files or folders:** list them in a `.pulseignore` file at the project root
+  (gitignore-style: `dist/`, `*.min.js`, `/legacy/`, `src/generated/*.py`).
+  Ignored files are never sent to the LLM.
+- **From the dashboard:** mark a finding as a false positive. Pulse remembers it
+  (by its code, not its line number) and won't report it again.
+
+---
+
 ## 🌐 Real-Time Dashboard
 
 When Pulse is running, open your browser to **[http://localhost:3000](http://localhost:3000)**:

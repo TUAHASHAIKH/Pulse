@@ -494,7 +494,8 @@ async def update_settings(settings_data: dict):
 async def report_false_positive(payload: dict):
     """
     Record a finding the user marked as a false positive.
-    Stored locally in .pulse/agent_feedback.json for threshold tuning.
+    Stored locally in .pulse/agent_feedback.json; matching findings are
+    suppressed in later reviews (app.validation.suppression).
     """
     from datetime import datetime, timezone
     import json
@@ -508,7 +509,12 @@ async def report_false_positive(payload: dict):
         "line": payload.get("line"),
         "title": payload.get("title"),
         "category": payload.get("category"),
+        "evidence": payload.get("evidence", ""),
     }
+    # Fingerprint lets the finding stay suppressed after the code moves lines
+    if entry["evidence"]:
+        from app.validation.suppression import fingerprint
+        entry["fingerprint"] = fingerprint(entry["category"] or "", entry["file"] or "", entry["evidence"])
 
     records: list = []
     if feedback_path.exists():

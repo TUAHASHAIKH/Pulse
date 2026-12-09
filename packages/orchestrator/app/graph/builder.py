@@ -28,6 +28,9 @@ from app.static_analysis import (
 )
 from app.utils.logger import setup_logger
 from app.validation.finding_validator import validate_agent_results
+from app.validation.suppression import (
+    apply_suppressions, filter_ignored_files, load_pulseignore,
+)
 from app.ws.socket_server import emit_event
 
 logger = setup_logger("pulse.graph")
@@ -38,6 +41,13 @@ async def prepare_context_node(state: ReviewState):
     diff = state.get("diff", "")
     changed_files = list(state.get("changed_files") or [])
     project_root = state.get("project_root") or get_project_root() or str(Path.cwd())
+
+    # .pulseignore: drop ignored files before anything is analysed or sent to an LLM
+    ignore_patterns = load_pulseignore(project_root)
+    if ignore_patterns:
+        diff, changed_files, ignored = filter_ignored_files(diff, changed_files, ignore_patterns)
+        if ignored:
+            logger.info(f".pulseignore: skipped {len(ignored)} file(s): {', '.join(ignored[:10])}")
 
     file_context, parsed, normalized_files = build_review_context(
         diff, changed_files, project_root
@@ -64,6 +74,7 @@ async def prepare_context_node(state: ReviewState):
             logger.error(f"Static analysis failed: {e}")
 
     return {
+        "diff": diff,
         "project_root": project_root,
         "file_context": file_context,
         "parsed_hunks": parsed.to_dict(),
@@ -128,6 +139,9 @@ async def dedup_node(state: ReviewState):
     if static:
         validated = merge_static_findings(validated, static, parsed)
     deduped = deduplicate_findings(validated)
+    deduped, suppressed = apply_suppressions(deduped, state.get("project_root"), parsed)
+    if suppressed:
+        await emit_event("findings_suppressed", {"count": suppressed})
     if deduped:
         object.__setattr__(deduped[0], "_dedup_replace", True)
     return {"results": deduped}

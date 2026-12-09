@@ -36,6 +36,7 @@ function FindingCard({
           line: finding.line,
           title: finding.title,
           category: finding.category,
+          evidence: finding.evidence ?? "",
         }),
       });
       const data = await res.json();
