@@ -416,13 +416,16 @@ export function NeuralGraph({ agentStates, isReviewActive }: NeuralGraphProps) {
       // Status below
       if (state) {
         ctx.font = `500 12px ${pal.mono}`;
-        ctx.fillStyle = isError ? pal.crit : isActive ? pal.accent : pal.ok;
+        const isCancelled = state.status === "idle" && state.summary === "cancelled";
+        ctx.fillStyle = isError ? pal.crit : isActive ? pal.accent : isCancelled ? pal.textDim : pal.ok;
         const found = state.findingsCount ?? 0;
         const label = isError
           ? "error"
           : isActive
             ? "scanning"
-            : `${state.duration != null ? state.duration.toFixed(1) + "s" : "done"}${agentConfig.id === "repair" ? "" : ` · ${found}`}`;
+            : isCancelled
+              ? "cancelled"
+              : `${state.duration != null ? state.duration.toFixed(1) + "s" : "done"}${agentConfig.id === "repair" ? "" : ` · ${found}`}`;
         ctx.fillText(label, node.x, node.y + baseR + 20);
       }
 

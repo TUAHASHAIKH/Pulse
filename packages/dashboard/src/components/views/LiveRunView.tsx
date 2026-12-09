@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Play, ScanSearch } from "lucide-react";
+import { Activity, Play, ScanSearch, Square } from "lucide-react";
 import { NeuralGraph } from "../NeuralGraph/NeuralGraph";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
+import { getOrchestratorUrl } from "../../lib/config";
 import { clock, describeEvent, sourceLabel } from "../../lib/format";
 import type { usePulseSocket } from "../../lib/socket";
 import ui from "../ui/ui.module.css";
@@ -27,6 +28,19 @@ export function LiveRunView({
 }) {
   const { currentReview, currentEvents, agentStates, agentFindings, staticAnalysis } = pulse;
   const isActive = currentReview?.isActive ?? false;
+
+  /* Cancel the running review (orchestrator stops agents and sandboxes) */
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  const cancel = async () => {
+    if (!currentReview) return;
+    setCancelling(currentReview.reviewId);
+    try {
+      await fetch(`${getOrchestratorUrl()}/api/review/${encodeURIComponent(currentReview.reviewId)}/cancel`, { method: "POST" });
+    } catch {
+      setCancelling(null);
+    }
+  };
+  const isCancelling = isActive && cancelling === currentReview?.reviewId;
 
   /* Ticking clock while a review runs */
   const [now, setNow] = useState(() => Date.now());
@@ -65,7 +79,7 @@ export function LiveRunView({
       {
         label: "Agents",
         state: reviewersDone || finished ? (reviewerError ? "error" : "done") : agentsStarted ? "running" : "waiting",
-        note: agentsStarted ? `${started.filter((a) => agentStates.get(a)?.status !== "running").length}/${started.length} done` : undefined,
+        note: agentsStarted ? `${started.filter((a) => ["completed", "error"].includes(agentStates.get(a)?.status ?? "")).length}/${started.length} done` : undefined,
       },
       { label: "Validate & dedup", state: repair || finished ? "done" : reviewersDone ? "running" : "waiting" },
       {
@@ -74,6 +88,8 @@ export function LiveRunView({
         note: repair && repair.status !== "running" ? repair.summary : undefined,
       },
     ];
+    // A cancelled run stops where it was: nothing is still running
+    if (currentReview?.cancelled) return list.map((st) => (st.state === "running" ? { ...st, state: "waiting" as StepState } : st));
     return list;
   }, [currentEvents, agentStates, currentReview, isActive, staticAnalysis]);
 
@@ -92,9 +108,22 @@ export function LiveRunView({
   const header = (
     <PageHeader
       crumb={currentReview ? `review ${currentReview.reviewId.slice(0, 8)} · ${sourceLabel(currentReview.source)}` : "no review yet"}
-      title={!currentReview ? "Live run" : isActive ? "Reviewing your changes" : "Last review finished"}
+      title={
+        !currentReview
+          ? "Live run"
+          : isActive
+            ? "Reviewing your changes"
+            : currentReview.cancelled
+              ? "Review cancelled"
+              : "Last review finished"
+      }
     >
       {currentReview && <span className={styles.timer} aria-label="Elapsed time">{clock(elapsed)}</span>}
+      {isActive && (
+        <button type="button" className={ui.btn} onClick={cancel} disabled={isCancelling}>
+          <Square size={14} aria-hidden /> {isCancelling ? "Cancelling…" : "Cancel"}
+        </button>
+      )}
       <button type="button" className={ui.btn} onClick={onFullAudit} disabled={isActive}>
         <ScanSearch size={16} aria-hidden /> Full audit
       </button>
@@ -113,7 +142,9 @@ export function LiveRunView({
           <span>
             {!currentReview
               ? "Waiting for a review — run one here, with `pulse review`, or on git push"
-              : runningIndex >= 0
+              : currentReview.cancelled
+                ? `Cancelled after ${doneCount} of ${steps.length} steps`
+                : runningIndex >= 0
                 ? `Step ${runningIndex + 1} of ${steps.length} · ${steps[runningIndex].label.toLowerCase()}`
                 : "All steps finished"}
           </span>

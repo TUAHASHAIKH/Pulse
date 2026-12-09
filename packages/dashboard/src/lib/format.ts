@@ -85,6 +85,12 @@ export function describeEvent(e: PulseEvent): { text: string; tone: Tone } | nul
       return { text: `repair failed · ${p.finding_title ?? p.error ?? ""}`, tone: "crit" };
     case "review_completed":
       return { text: `review complete · ${p.total_findings ?? 0} finding(s)`, tone: "ok" };
+    case "review_cancelled":
+      return { text: "review cancelled", tone: "dim" };
+    case "repair_completed":
+      return p.error
+        ? { text: `repair failed · ${p.error}`, tone: "crit" }
+        : { text: `repair ${p.repair?.status === "succeeded" ? "verified" : (p.repair?.status ?? "finished")} · ${p.repair?.finding_title ?? ""}`, tone: p.repair?.status === "failed" ? "crit" : "ok" };
     case "fix_delivered":
       return { text: `fix delivered${p.method ? ` · ${p.method}` : ""}`, tone: "ok" };
     default:
