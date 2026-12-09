@@ -21,6 +21,8 @@ trigger was a GitHub PR. For CLI/manual reviews, results are
 returned to the caller without posting anywhere.
 """
 
+import asyncio
+import time
 import uuid
 from typing import Optional
 
@@ -29,7 +31,9 @@ from app.models.agent_models import (
     ReviewSource,
     AgentResult,
     ReviewAPIResponse,
+    RepairResult,
 )
+from app import history_store
 from app.config import get_project_root
 from app.graph.builder import review_graph
 from app.agents.formatter import format_as_github_comment
@@ -40,18 +44,101 @@ from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.review")
 
-# In-memory store of completed reviews — keyed by review_id.
-# Used by the fix application endpoints to look up patches.
-# In a production system, this would be a database.
+# Completed reviews, keyed by review_id. Used by the fix and repair
+# endpoints. Also saved to .pulse/history/ (history_store) so they survive
+# a restart; get_review() reloads them from there.
 _review_store: dict[str, dict] = {}
+
+# Reviews currently running, so they can be cancelled.
+_active: dict[str, asyncio.Task] = {}
 
 
 def get_review(review_id: str) -> dict | None:
-    """Look up a completed review by ID."""
-    return _review_store.get(review_id)
+    """Look up a completed review by ID (memory first, then saved history)."""
+    review = _review_store.get(review_id)
+    if review is not None:
+        return review
+    record = history_store.load_review(review_id)
+    if not record or record.get("status") != "completed":
+        return None
+    try:
+        review = {
+            "results": [AgentResult.model_validate(r) for r in record.get("results", [])],
+            "repair_results": [RepairResult.model_validate(r) for r in record.get("repair_results", [])],
+            "request": ReviewRequest(
+                diff=record.get("diff", ""),
+                changed_files=record.get("changed_files", []),
+                review_id=review_id,
+                source=ReviewSource(record.get("source") or "manual"),
+                repo=record.get("repo"),
+                pr_number=record.get("pr_number"),
+                project_root=record.get("project_root"),
+            ),
+        }
+    except Exception as e:
+        logger.warning(f"Saved review {review_id} could not be loaded: {e}")
+        return None
+    _review_store[review_id] = review
+    return review
+
+
+def active_reviews() -> list[str]:
+    return [rid for rid, task in _active.items() if not task.done()]
+
+
+def cancel_review(review_id: str) -> bool:
+    """Cancel a running review. Returns False if it isn't running."""
+    task = _active.get(review_id)
+    if task is None or task.done():
+        return False
+    logger.info(f"Review {review_id}: cancel requested")
+    task.cancel()
+    return True
 
 
 async def run_review(request: ReviewRequest) -> ReviewAPIResponse:
+    """
+    Run a review as a cancellable task (see cancel_review).
+
+    Cancelling stops the agents and repairs (repair sandboxes are cleaned up
+    in run_repair's finally block), emits review_cancelled and returns a
+    response with status "cancelled".
+    """
+    review_id = request.review_id or str(uuid.uuid4())[:8]
+    request = request.model_copy(update={"review_id": review_id})
+    started_at = time.time()
+
+    task = asyncio.create_task(_run_review(request, review_id, started_at))
+    _active[review_id] = task
+    try:
+        await asyncio.wait({task})
+    except asyncio.CancelledError:
+        task.cancel()  # the caller went away: stop the work too
+        raise
+    finally:
+        if _active.get(review_id) is task:
+            del _active[review_id]
+
+    if not task.cancelled():
+        return task.result()
+
+    logger.info(f"Review {review_id} cancelled")
+    await emit_event("review_cancelled", {
+        "review_id": review_id,
+        "source": request.source.value,
+    })
+    history_store.save_review(
+        review_id, status="cancelled", request=request, started_at=started_at,
+        message="Cancelled from the dashboard",
+    )
+    return ReviewAPIResponse(
+        status="cancelled",
+        review_id=review_id,
+        message="Review cancelled",
+    )
+
+
+async def _run_review(request: ReviewRequest, review_id: str, started_at: float) -> ReviewAPIResponse:
     """
     Run a full code review on the given request.
 
@@ -66,7 +153,6 @@ async def run_review(request: ReviewRequest) -> ReviewAPIResponse:
     Returns:
         ReviewAPIResponse with all agent results
     """
-    review_id = request.review_id or str(uuid.uuid4())[:8]
     logger.info(f"Review {review_id} started — source: {request.source.value}")
 
     # ── Emit: review started ──
@@ -194,6 +280,10 @@ async def run_review(request: ReviewRequest) -> ReviewAPIResponse:
         "repair_results": repair_results,
         "request": request,
     }
+    history_store.save_review(
+        review_id, status="completed", request=request, started_at=started_at,
+        results=results, repair_results=repair_results, message=message,
+    )
 
     return ReviewAPIResponse(
         status="completed",
