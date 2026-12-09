@@ -257,6 +257,11 @@ def report(runs: list[CaseRun], out_path: Path) -> Counts:
         print(f"  {agent:14s} {_fmt(by_agent[agent])}")
     print(f"  {'OVERALL':14s} {_fmt(overall)}   static analysis: {'on' if STATIC_ENABLED else 'off'}")
     total_tokens = sum(r.tokens for r in runs)
+    agent_errors = sum(len(r.errors) for r in runs)
+    agent_calls = sum(len(r.agents_run) for r in runs)
+    if agent_errors:
+        print(f"  WARNING: {agent_errors}/{agent_calls} agent calls failed (see ERROR lines). "
+              "Scores are NOT comparable to a clean run.")
     total_secs = sum(r.seconds for r in runs)
     print(f"  tokens {total_tokens}   wall time (sum of cases) {total_secs:.1f}s")
     print("=" * 78)
@@ -271,6 +276,9 @@ def report(runs: list[CaseRun], out_path: Path) -> Counts:
         "overall": overall.as_dict(),
         "by_agent": {a: c.as_dict() for a, c in sorted(by_agent.items())},
         "total_tokens": total_tokens,
+        "agent_errors": agent_errors,
+        "agent_calls": agent_calls,
+        "valid": agent_errors == 0,
         "cases": [
             {
                 "id": r.label or r.case.id,
@@ -346,6 +354,9 @@ async def main_async(args: argparse.Namespace) -> int:
     out = Path(args.out) if args.out else RESULTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}.json"
     overall = report(list(runs), out)
 
+    if args.min_f1 is not None and any(r.errors for r in runs):
+        print("  FAIL: agent calls failed, so the score can't be trusted")
+        return 1
     if args.min_f1 is not None and overall.f1 < args.min_f1:
         print(f"  FAIL: overall F1 {overall.f1:.2f} < --min-f1 {args.min_f1}")
         return 1

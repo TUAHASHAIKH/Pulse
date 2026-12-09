@@ -196,6 +196,20 @@ class LLMClient:
                     )
             except Exception as e:
                 error_str = str(e).lower()
+                # Daily / monthly quotas don't recover in seconds — retrying
+                # only wastes time. Fail fast with a message the user can act on.
+                quota_exhausted = any(
+                    keyword in error_str
+                    for keyword in ["per day", "tokens per day", "(tpd)", "(rpd)", "insufficient_quota", "quota exceeded"]
+                )
+                if quota_exhausted:
+                    logger.error(f"LLM provider quota exhausted: {e}")
+                    raise RuntimeError(
+                        f"{provider} usage quota exhausted (daily/monthly limit). "
+                        "Wait for it to reset or use a key with a higher limit. "
+                        f"Provider said: {str(e)[:300]}"
+                    ) from e
+
                 is_transient = any(
                     keyword in error_str
                     for keyword in ["rate_limit", "rate limit", "timeout", "overloaded", "529", "503"]

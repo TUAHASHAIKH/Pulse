@@ -57,3 +57,24 @@ def test_good_reply_needs_no_retry(monkeypatch):
     result, calls = _run_with_replies(monkeypatch, [_response(good)])
     assert len(calls) == 1
     assert result.error is None
+
+
+def test_daily_quota_is_not_retried(monkeypatch):
+    """A tokens-per-day 429 must fail immediately with a clear message, not back off and retry."""
+    import pytest
+    from app.config import settings
+    from app.integrations.llm_client import LLMClient
+
+    monkeypatch.setattr(settings, "llm_api_key", "test")
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    client = LLMClient()
+    attempts = []
+
+    async def fake_groq(*args, **kwargs):
+        attempts.append(1)
+        raise Exception("Error code: 429 - Rate limit reached on tokens per day (TPD): Limit 200000")
+
+    monkeypatch.setattr(client, "_call_groq", fake_groq)
+    with pytest.raises(RuntimeError, match="quota exhausted"):
+        asyncio.run(client.call("sys", "user"))
+    assert len(attempts) == 1
