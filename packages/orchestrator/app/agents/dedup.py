@@ -42,7 +42,7 @@ CODE_IDENT_SIMILARITY_THRESHOLD = 0.50  # 50% code-identifier overlap → bypass
 # Which agent "owns" which finding categories
 DOMAIN_OWNERSHIP = {
     "security": {
-        "sql-injection", "command-injection", "xss", "hardcoded-secret",
+        "sql-injection", "command-injection", "code-injection", "xss", "hardcoded-secret",
         "path-traversal", "insecure-auth", "unsafe-deserialization",
         "missing-validation", "insecure-dependency", "info-disclosure",
     },
@@ -52,11 +52,11 @@ DOMAIN_OWNERSHIP = {
     },
     "quality": {
         "code_quality", "dead-code", "complexity", "naming",
-        "code-duplication", "anti-pattern", "syntax-error", "syntax",
+        "code-duplication", "anti-pattern", "syntax-error", "syntax", "bug",
     },
     "code_quality": {
         "code_quality", "dead-code", "complexity", "naming",
-        "code-duplication", "anti-pattern", "syntax-error", "syntax",
+        "code-duplication", "anti-pattern", "syntax-error", "syntax", "bug",
     },
 }
 

@@ -27,3 +27,7 @@ pytest-asyncio==1.0.0
 
 # ─── Docker Sandbox (Phase 4) ───
 docker>=7.0.0
+
+# ─── Static analysis (fed to the agents; optional at runtime) ───
+ruff>=0.17,<1.0
+bandit>=1.9,<2.0

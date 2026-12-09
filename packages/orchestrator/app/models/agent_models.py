@@ -165,6 +165,14 @@ class Finding(BaseModel):
         default="",
         description="Exact code snippet from the diff that supports this finding"
     )
+    source: str = Field(
+        default="llm",
+        description="Who reported it: 'llm' (an agent) or 'static' (a deterministic tool)"
+    )
+    rule_id: Optional[str] = Field(
+        default=None,
+        description="Tool rule that flagged it, e.g. 'ruff:F821' or 'bandit:B608'"
+    )
 
 
 class AgentResult(BaseModel):

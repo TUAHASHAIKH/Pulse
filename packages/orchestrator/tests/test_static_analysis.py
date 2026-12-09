@@ -1,0 +1,147 @@
+"""
+Static analysis stage: secret scanner, tool runners, diff filtering and the
+merge of guaranteed findings into agent results.
+
+Fake credentials are assembled at runtime so no key-shaped literal is committed.
+"""
+
+import importlib.util
+import shutil
+from pathlib import Path
+
+import pytest
+
+from app.context.diff_parser import parse_diff
+from app.models.agent_models import AgentResult, Finding, Severity
+from app.static_analysis import merge_static_findings, run_static_analysis
+from app.static_analysis.analyzer import format_signals
+from app.static_analysis.models import StaticFinding
+from app.static_analysis.secrets_scanner import scan_secrets
+from eval.run_eval import build_diff
+
+HAS_RUFF = importlib.util.find_spec("ruff") is not None
+HAS_BANDIT = importlib.util.find_spec("bandit") is not None
+HAS_NODE = shutil.which("node") is not None
+
+
+def _project(tmp_path: Path, files: dict[str, tuple[str | None, str]]):
+    """Write before/after trees; return (after_root, diff, changed, parsed)."""
+    before, after = tmp_path / "before", tmp_path / "after"
+    for rel, (old, new) in files.items():
+        if old is not None:
+            (before / rel).parent.mkdir(parents=True, exist_ok=True)
+            (before / rel).write_text(old, encoding="utf-8", newline="\n")
+        (after / rel).parent.mkdir(parents=True, exist_ok=True)
+        (after / rel).write_text(new, encoding="utf-8", newline="\n")
+    before.mkdir(exist_ok=True)
+    diff, changed = build_diff(before, after)
+    return after, diff, changed, parse_diff(diff)
+
+
+# ─── secrets ───
+
+def test_provider_key_is_auto_reported():
+    key = "AKIA" + "Z7Q4" * 4
+    found = scan_secrets(f'AWS_KEY = "{key}"\n', "cfg.py")
+    assert len(found) == 1
+    assert found[0].rule_id == "aws-access-key" and found[0].auto_report
+    assert found[0].severity == Severity.CRITICAL
+
+
+def test_random_generic_secret_auto_placeholder_ignored():
+    random_value = "q8Zr" + "T2mX" + "v9Lp" + "W4nK" + "c7Hd"
+    found = scan_secrets(
+        f'api_key = "{random_value}"\n'
+        'password = "changeme-please-123"\n'
+        'token = os.environ["TOKEN"]\n',
+        "settings.py",
+    )
+    assert [f.line for f in found] == [1]
+    assert found[0].auto_report
+
+
+def test_low_entropy_generic_secret_is_only_a_hint():
+    found = scan_secrets('db_password = "abcabcabcabcabcd"\n', "db.py")
+    assert len(found) == 1 and not found[0].auto_report
+
+
+# ─── pipeline stage ───
+
+@pytest.mark.skipif(not HAS_RUFF, reason="ruff not installed")
+def test_only_added_lines_and_syntax_errors_are_kept(tmp_path):
+    old = "import os\n\n\ndef a():\n    return undefined_old\n"
+    new = old + "\n\ndef b():\n    return undefined_new\n"
+    root, diff, changed, parsed = _project(tmp_path, {"m.py": (old, new)})
+    report = run_static_analysis(changed, str(root), parsed)
+    f821 = [f for f in report.findings if f.rule_id == "F821"]
+    # undefined_old (unchanged line 5) is dropped; undefined_new (added line 9) kept
+    assert [f.line for f in f821] == [9]
+    assert f821[0].auto_report and f821[0].agent == "code_quality"
+    assert "ruff" in report.tools_run
+
+
+def test_disk_content_that_differs_from_diff_is_skipped(tmp_path):
+    root, diff, changed, parsed = _project(tmp_path, {"m.py": (None, "x = 1\n")})
+    (root / "m.py").write_text("something = 'else'\n", encoding="utf-8")
+    report = run_static_analysis(changed, str(root), parsed)
+    assert report.files_skipped == ["m.py"] and report.findings == []
+
+
+def test_python_syntax_error_is_auto(tmp_path):
+    root, diff, changed, parsed = _project(
+        tmp_path, {"p.py": ("def a():\n    pass\n", "def a():\n    pass\n\ndef b(x)\n    return x\n")}
+    )
+    report = run_static_analysis(changed, str(root), parsed)
+    syntax = [f for f in report.findings if f.category == "syntax-error"]
+    assert len(syntax) == 1 and syntax[0].auto_report and syntax[0].line == 4
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not installed")
+def test_esm_js_syntax_error_detected(tmp_path):
+    src = "export function f(x) {\n  if (x) {\n    return 1;\n  return 2;\n}\n"
+    root, diff, changed, parsed = _project(tmp_path, {"f.js": (None, src)})
+    report = run_static_analysis(changed, str(root), parsed)
+    syntax = [f for f in report.findings if f.category == "syntax-error"]
+    assert syntax and syntax[0].auto_report
+    assert syntax[0].line <= 5  # clamped to the file even if node reports EOF
+
+
+@pytest.mark.skipif(not HAS_BANDIT, reason="bandit not installed")
+def test_bandit_sql_hint_goes_to_security_prompt(tmp_path):
+    src = "def q(cur, name):\n    cur.execute(\"SELECT * FROM t WHERE n = '%s'\" % name)\n"
+    root, diff, changed, parsed = _project(tmp_path, {"q.py": (None, src)})
+    report = run_static_analysis(changed, str(root), parsed)
+    b608 = [f for f in report.findings if f.rule_id == "B608"]
+    assert b608 and b608[0].category == "sql-injection"
+    assert "B608" in format_signals(report.findings, "security")
+    assert format_signals(report.findings, "performance") == ""
+
+
+# ─── merge ───
+
+def _sf(line=4, agent="code_quality", auto=True):
+    return StaticFinding(
+        tool="ruff", rule_id="F821", agent=agent, category="bug",
+        severity=Severity.WARNING, confidence=0.95, file="m.py", line=line,
+        message="Undefined name `x`", evidence="return x", auto_report=auto,
+    )
+
+
+def _llm_finding(line):
+    return Finding(file="m.py", line=line, severity=Severity.WARNING, category="bug",
+                   title="NameError", explanation="", confidence=0.9)
+
+
+def test_merge_adds_missed_and_skips_covered():
+    results = [AgentResult(agent_name="code_quality", findings=[_llm_finding(20)], summary="")]
+    merged = merge_static_findings(results, [_sf(line=4), _sf(line=21), _sf(line=30, auto=False)])
+    lines = sorted(f.line for f in merged[0].findings)
+    assert lines == [4, 20]  # 21 is covered by the LLM's line 20; hints never merged
+    added = [f for f in merged[0].findings if f.source == "static"]
+    assert added[0].rule_id == "ruff:F821"
+
+
+def test_merge_creates_result_for_agent_that_did_not_run():
+    merged = merge_static_findings([], [_sf(agent="security")])
+    assert [r.agent_name for r in merged] == ["security"]
+    assert len(merged[0].findings) == 1

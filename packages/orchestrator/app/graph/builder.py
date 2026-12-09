@@ -7,6 +7,7 @@ Pulse Orchestrator — LangGraph Review Graph
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,9 @@ from app.context.diff_parser import ParsedDiff
 from app.config import get_project_root
 from app.models.agent_models import Severity
 from app.settings_store import get_setting
+from app.static_analysis import (
+    StaticFinding, format_signals, merge_static_findings, run_static_analysis,
+)
 from app.utils.logger import setup_logger
 from app.validation.finding_validator import validate_agent_results
 from app.ws.socket_server import emit_event
@@ -39,12 +43,44 @@ async def prepare_context_node(state: ReviewState):
         diff, changed_files, project_root
     )
 
+    static_findings: list[dict] = []
+    static_report: dict = {}
+    if get_setting("static_analysis", True):
+        try:
+            report = await asyncio.to_thread(
+                run_static_analysis, normalized_files, project_root, parsed
+            )
+            static_findings = [f.to_dict() for f in report.findings]
+            static_report = report.to_dict()
+            await emit_event("static_analysis_completed", {
+                "findings_count": len(report.findings),
+                "auto_reported": sum(f.auto_report for f in report.findings),
+                "tools_run": report.tools_run,
+                "tools_unavailable": report.tools_unavailable,
+                "files_scanned": len(report.files_scanned),
+                "duration": report.duration_seconds,
+            })
+        except Exception as e:  # a tool problem must never break the review
+            logger.error(f"Static analysis failed: {e}")
+
     return {
         "project_root": project_root,
         "file_context": file_context,
         "parsed_hunks": parsed.to_dict(),
         "changed_files": normalized_files,
+        "static_findings": static_findings,
+        "static_report": static_report,
     }
+
+
+def _context_for(state: ReviewState, agent: str) -> str:
+    """Shared file context plus this agent's static-analysis hints."""
+    static = [StaticFinding.from_dict(d) for d in state.get("static_findings") or []]
+    signals = format_signals(static, agent)
+    base = state.get("file_context", "")
+    if signals and base:
+        return signals + "\n\n" + base
+    return signals or base
 
 
 async def architect_node(state: ReviewState):
@@ -56,7 +92,7 @@ async def security_node(state: ReviewState):
     res = await security_agent.run(
         state["diff"],
         state.get("changed_files", []),
-        state.get("file_context", ""),
+        _context_for(state, "security"),
     )
     return {"results": [res]}
 
@@ -65,7 +101,7 @@ async def performance_node(state: ReviewState):
     res = await performance_agent.run(
         state["diff"],
         state.get("changed_files", []),
-        state.get("file_context", ""),
+        _context_for(state, "performance"),
     )
     return {"results": [res]}
 
@@ -74,7 +110,7 @@ async def quality_node(state: ReviewState):
     res = await code_quality_agent.run(
         state["diff"],
         state.get("changed_files", []),
-        state.get("file_context", ""),
+        _context_for(state, "code_quality"),
     )
     return {"results": [res]}
 
@@ -88,6 +124,9 @@ async def dedup_node(state: ReviewState):
         parsed,
         state.get("changed_files", []),
     )
+    static = [StaticFinding.from_dict(d) for d in state.get("static_findings") or []]
+    if static:
+        validated = merge_static_findings(validated, static, parsed)
     deduped = deduplicate_findings(validated)
     if deduped:
         object.__setattr__(deduped[0], "_dedup_replace", True)

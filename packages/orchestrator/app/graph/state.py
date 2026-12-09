@@ -31,6 +31,8 @@ class ReviewState(TypedDict, total=False):
     project_root: str
     file_context: str
     parsed_hunks: dict
+    static_findings: List[dict]   # StaticFinding.to_dict() results
+    static_report: dict
     results: Annotated[List[AgentResult], _results_reducer]
     active_agents: List[str]
     repair_results: Annotated[List[RepairResult], operator.add]

@@ -36,6 +36,7 @@ DEFAULTS = {
     "max_findings_per_agent": 10,   # non-critical cap; criticals always kept
     "max_findings_per_file": 3,     # non-critical cap per file
     "strict_evidence_validation": True,
+    "static_analysis": True,        # run ruff / bandit / secrets / parsers / eslint
 }
 
 
