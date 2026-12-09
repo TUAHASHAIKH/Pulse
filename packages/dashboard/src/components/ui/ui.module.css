@@ -1,0 +1,243 @@
+/* Shared building blocks used by every view. Colours come from globals.css tokens. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px 32px 40px;
+  min-width: 0;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.cardPad {
+  padding: 18px 20px;
+}
+
+.cardTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.muted {
+  color: var(--text-dim);
+}
+
+.ghost {
+  color: var(--text-ghost);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.label {
+  font-size: 12px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* ─── Buttons ─── */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms var(--ease-out), border-color 120ms var(--ease-out);
+}
+.btn:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btnPrimary {
+  composes: btn;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.btnPrimary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btnQuiet {
+  composes: btn;
+  border-color: transparent;
+  color: var(--text-dim);
+}
+
+.btnSmall {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+/* ─── Chips, pills, dots ─── */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.chip:hover {
+  color: var(--text);
+}
+.chipActive {
+  composes: chip;
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+.chipActive:hover {
+  color: var(--bg);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.pillOk { composes: pill; color: var(--ok); border-color: var(--ok-line); }
+.pillWarn { composes: pill; color: var(--warn); border-color: var(--warn-line); }
+.pillCrit { composes: pill; color: var(--crit); border-color: var(--crit-line); }
+.pillAccent { composes: pill; color: var(--accent); border-color: var(--accent-line); }
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+}
+.dotcritical { composes: dot; background: var(--crit); }
+.dotwarning { composes: dot; background: var(--warn); }
+.dotinfo { composes: dot; background: var(--info); }
+
+.live {
+  composes: dot;
+  background: var(--accent);
+  animation: pulse-dot 1.4s infinite;
+}
+
+/* ─── Page header ─── */
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.headerText {
+  flex: 1 1 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.crumb {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-ghost);
+}
+.title {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text);
+}
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+/* ─── Empty state ─── */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 56px 24px;
+  text-align: center;
+  color: var(--text-dim);
+}
+.emptyTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* ─── Code blocks ─── */
+
+.code {
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 22px;
+  overflow-x: auto;
+  padding: 10px 0;
+}
+.codeLine {
+  padding: 0 16px;
+  white-space: pre;
+  color: var(--text-2);
+}
+.codeAdd { composes: codeLine; background: var(--add-bg); color: var(--add-fg); }
+.codeDel { composes: codeLine; background: var(--del-bg); color: var(--del-fg); }
+.codeHunk { composes: codeLine; color: var(--text-ghost); }
+
+.progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.progressFill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 400ms var(--ease-out);
+}

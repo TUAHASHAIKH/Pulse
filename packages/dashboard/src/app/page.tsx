@@ -1,52 +1,22 @@
 "use client";
 
-import { getOrchestratorUrl } from "../lib/config";
-import { useState, useCallback } from "react";
-import {
-  Network,
-  BarChart3,
-  ScrollText,
-  ShieldAlert,
-  Wrench,
-  Settings as SettingsIcon,
-} from "lucide-react";
-import { CommandBar } from "../components/CommandBar/CommandBar";
+import { useCallback, useState } from "react";
+import { Sidebar, type ViewId } from "../components/shell/Sidebar";
 import { NeuralGraph } from "../components/NeuralGraph/NeuralGraph";
-import { Timeline } from "../components/Timeline/Timeline";
-import { MetricsPanel } from "../components/Metrics/MetricsPanel";
 import { FindingsPanel } from "../components/Findings/FindingsPanel";
 import { RepairPanel } from "../components/RepairPanel/RepairPanel";
 import { SettingsPanel } from "../components/Settings/SettingsPanel";
-import { Scanline } from "../components/shared/Scanline";
+import { MetricsPanel } from "../components/Metrics/MetricsPanel";
+import { getOrchestratorUrl } from "../lib/config";
 import { usePulseSocket } from "../lib/socket";
 import styles from "./page.module.css";
 
-type Section = "network" | "metrics" | "timeline" | "findings" | "repairs" | "settings";
-
-const NAV_ITEMS: { id: Section; label: string; icon: React.ReactNode }[] = [
-  { id: "network", label: "NETWORK", icon: <Network size={22} /> },
-  { id: "timeline", label: "LOG", icon: <ScrollText size={22} /> },
-  { id: "metrics", label: "METRICS", icon: <BarChart3 size={22} /> },
-  { id: "findings", label: "FINDINGS", icon: <ShieldAlert size={22} /> },
-  { id: "repairs", label: "REPAIRS", icon: <Wrench size={22} /> },
-  { id: "settings", label: "SETTINGS", icon: <SettingsIcon size={22} /> },
-];
-
 export default function Dashboard() {
-  const [activeSection, setActiveSection] = useState<Section>("network");
+  const [view, setView] = useState<ViewId>("overview");
+  const pulse = usePulseSocket();
 
-  const {
-    isConnected,
-    events,
-    agentStates,
-    currentReview,
-    currentReviewId,
-    latestFindings,
-    latestRepairs,
-    metrics,
-  } = usePulseSocket();
-
-  const handleSimulate = useCallback(async () => {
+  const runReview = useCallback(async () => {
+    setView("live");
     await fetch(`${getOrchestratorUrl()}/api/review`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -54,7 +24,8 @@ export default function Dashboard() {
     });
   }, []);
 
-  const handleFullAudit = useCallback(async () => {
+  const runFullAudit = useCallback(async () => {
+    setView("live");
     await fetch(`${getOrchestratorUrl()}/api/review/full`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -62,62 +33,28 @@ export default function Dashboard() {
     });
   }, []);
 
-  const handleKeyNav = (e: React.KeyboardEvent, section: Section) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      setActiveSection(section);
-    }
-  };
-
   return (
     <div className={styles.root}>
-      <Scanline />
-      <CommandBar isConnected={isConnected} onSimulate={handleSimulate} onFullAudit={handleFullAudit} />
-
-      <div className={styles.shell}>
-        {/* ─── Left Sidebar Nav ─── */}
-        <nav className={styles.nav} aria-label="Dashboard sections">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              className={`${styles.navItem} ${activeSection === item.id ? styles.navItemActive : ""}`}
-              onClick={() => setActiveSection(item.id)}
-              onKeyDown={(e) => handleKeyNav(e, item.id)}
-              title={item.label}
-              aria-current={activeSection === item.id ? "page" : undefined}
-            >
-              <span className={styles.navIcon}>{item.icon}</span>
-              <span className={styles.navLabel}>{item.label}</span>
-            </button>
-          ))}
-        </nav>
-
-        {/* ─── Workspace ─── */}
-        <main className={styles.workspace}>
-          {activeSection === "network" && (
-            <NeuralGraph
-              agentStates={agentStates}
-              isReviewActive={currentReview?.isActive ?? false}
-            />
-          )}
-
-          {activeSection === "timeline" && <Timeline events={events} />}
-
-          {activeSection === "metrics" && (
-            <MetricsPanel metrics={metrics} />
-          )}
-
-          {activeSection === "findings" && (
-            <FindingsPanel findings={latestFindings} reviewId={currentReviewId} />
-          )}
-
-          {activeSection === "repairs" && (
-            <RepairPanel repairs={latestRepairs} reviewId={currentReviewId} reviewSource={currentReview?.source || "cli"} />
-          )}
-
-          {activeSection === "settings" && <SettingsPanel />}
-        </main>
-      </div>
+      <Sidebar
+        active={view}
+        onSelect={setView}
+        isConnected={pulse.isConnected}
+        isReviewActive={pulse.currentReview?.isActive ?? false}
+        findingsCount={pulse.agentFindings.length}
+      />
+      <main className={styles.main}>
+        {view === "overview" && <MetricsPanel metrics={pulse.metrics} />}
+        {view === "live" && (
+          <div style={{ height: "100vh" }}>
+            <NeuralGraph agentStates={pulse.agentStates} isReviewActive={pulse.currentReview?.isActive ?? false} />
+          </div>
+        )}
+        {view === "findings" && <FindingsPanel findings={pulse.latestFindings} reviewId={pulse.currentReviewId} />}
+        {view === "repairs" && (
+          <RepairPanel repairs={pulse.latestRepairs} reviewId={pulse.currentReviewId} reviewSource={pulse.currentReview?.source || "cli"} />
+        )}
+        {view === "settings" && <SettingsPanel />}
+      </main>
     </div>
   );
 }
