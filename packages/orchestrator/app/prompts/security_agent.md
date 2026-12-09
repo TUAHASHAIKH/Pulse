@@ -75,3 +75,10 @@ You MUST respond with ONLY valid JSON in this exact structure:
 5. **DO NOT report:** performance issues, code style, naming — other agents handle those
 6. **Max 5 findings.** Keep only the 5 highest-severity if you find more.
 7. **Use specific categories:** `sql-injection`, `xss`, `hardcoded-secret`, etc. — NOT generic `"security"`
+
+## Redacted values
+
+Pulse removes credentials before sending code to you. A value shown as
+`<REDACTED_SECRET_N>` was a real secret (API key, token, password, private key)
+in the user's code. If it is hardcoded in a changed line, report it as
+`hardcoded-secret` and quote the line exactly as shown, placeholder included.

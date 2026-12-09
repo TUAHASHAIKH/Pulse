@@ -29,6 +29,8 @@ from typing import Any, Optional, cast
 
 from app.config import settings
 from app.models.agent_models import TokenUsage
+from app.settings_store import get_setting
+from app.static_analysis.secrets_scanner import redact_secrets, restore_secrets
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.llm")
@@ -175,6 +177,32 @@ class LLMClient:
         provider = settings.llm_provider.lower()
         model = self.resolve_model(provider, model)
 
+        # Never send the user's credentials to a third-party API. Secrets are
+        # swapped for placeholders here and restored in the reply, so findings,
+        # evidence and patches still contain the real text locally.
+        mapping: dict[str, str] = {}
+        if get_setting("redact_secrets", True):
+            user_message, mapping = redact_secrets(user_message)
+            if mapping:
+                logger.info(f"Redacted {len(mapping)} secret(s) before sending to {provider}")
+
+        response = await self._call_with_retries(
+            provider, system_prompt, user_message, model, temperature, max_tokens
+        )
+        if mapping:
+            response.content = restore_secrets(response.content, mapping)
+            response.parsed_json = restore_secrets(response.parsed_json, mapping)
+        return response
+
+    async def _call_with_retries(
+        self,
+        provider: str,
+        system_prompt: str,
+        user_message: str,
+        model: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> LLMResponse:
         for attempt in range(1, MAX_RETRIES + 1):
             try:
                 if provider == "anthropic":

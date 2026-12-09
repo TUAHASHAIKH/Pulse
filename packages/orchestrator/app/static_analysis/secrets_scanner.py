@@ -39,6 +39,20 @@ GENERIC_ASSIGNMENT = re.compile(
     """
 )
 
+# Unquoted `.env` style: API_TOKEN=abc123...
+ENV_ASSIGNMENT = re.compile(
+    r"""(?mx)
+    ^[+\s]*(?:export\s+)?
+    ([A-Z0-9_]*(?:SECRET|PASSWD|PASSWORD|API_?KEY|APIKEY|TOKEN|PRIVATE_?KEY|ACCESS_?KEY)[A-Z0-9_]*)
+    \s*=\s*
+    ([^\s"'#]{12,})\s*$
+    """
+)
+
+PRIVATE_KEY_BLOCK = re.compile(
+    r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+)
+
 PLACEHOLDER_HINTS = (
     "example", "placeholder", "changeme", "change_me", "dummy", "your_", "your-",
     "xxxx", "<", ">", "${", "{{", "process.env", "os.environ", "getenv", "redacted",
@@ -83,7 +97,7 @@ def scan_secrets(content: str, rel_path: str) -> list[StaticFinding]:
         if matched_provider:
             continue
 
-        m = GENERIC_ASSIGNMENT.search(line)
+        m = GENERIC_ASSIGNMENT.search(line) or ENV_ASSIGNMENT.search(line)
         if not m:
             continue
         name, value = m.group(1), m.group(2)
@@ -101,3 +115,73 @@ def scan_secrets(content: str, rel_path: str) -> list[StaticFinding]:
             evidence=evidence, auto_report=random_looking,
         ))
     return findings
+
+
+# ─── Redaction (before anything is sent to an LLM provider) ───
+
+REDACTION_PREFIX = "<REDACTED_SECRET_"
+
+
+def _is_redactable_generic(value: str) -> bool:
+    return (
+        not _looks_like_placeholder(value)
+        and len(value) >= 16
+        and shannon_entropy(value) >= MIN_ENTROPY
+    )
+
+
+def redact_secrets(text: str) -> tuple[str, dict[str, str]]:
+    """
+    Replace credentials in `text` with numbered placeholders.
+
+    Returns (redacted_text, mapping placeholder -> original). The same secret
+    always gets the same placeholder within one call. Covers provider key
+    formats, private key blocks, and high-entropy values assigned to
+    secret-named variables (quoted or .env style). Variable names are kept, so
+    the security agent can still see that a secret was hardcoded.
+    """
+    mapping: dict[str, str] = {}
+    reverse: dict[str, str] = {}
+
+    def placeholder(original: str) -> str:
+        if original not in reverse:
+            token = f"{REDACTION_PREFIX}{len(reverse) + 1}>"
+            reverse[original] = token
+            mapping[token] = original
+        return reverse[original]
+
+    text = PRIVATE_KEY_BLOCK.sub(lambda m: placeholder(m.group(0)), text)
+    for _rule, _label, pattern in PROVIDER_PATTERNS:
+        if _rule == "private-key":
+            continue
+        text = pattern.sub(lambda m: placeholder(m.group(0)), text)
+
+    def replace_value(m: re.Match[str]) -> str:
+        value = m.group(2)
+        if value.startswith(REDACTION_PREFIX) or not _is_redactable_generic(value):
+            return m.group(0)
+        start, end = m.span(2)
+        whole = m.group(0)
+        offset = m.start(0)
+        return whole[: start - offset] + placeholder(value) + whole[end - offset:]
+
+    text = GENERIC_ASSIGNMENT.sub(replace_value, text)
+    text = ENV_ASSIGNMENT.sub(replace_value, text)
+    return text, mapping
+
+
+def restore_secrets(value, mapping: dict[str, str]):
+    """Put the originals back into a string or any JSON-like structure."""
+    if not mapping:
+        return value
+    if isinstance(value, str):
+        if REDACTION_PREFIX not in value:
+            return value
+        for token, original in mapping.items():
+            value = value.replace(token, original)
+        return value
+    if isinstance(value, list):
+        return [restore_secrets(v, mapping) for v in value]
+    if isinstance(value, dict):
+        return {k: restore_secrets(v, mapping) for k, v in value.items()}
+    return value

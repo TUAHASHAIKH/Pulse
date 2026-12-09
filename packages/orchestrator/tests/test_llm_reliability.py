@@ -78,3 +78,26 @@ def test_daily_quota_is_not_retried(monkeypatch):
     with pytest.raises(RuntimeError, match="quota exhausted"):
         asyncio.run(client.call("sys", "user"))
     assert len(attempts) == 1
+
+
+def test_secrets_never_reach_the_provider(monkeypatch):
+    """The provider sees placeholders; the caller gets the real values back."""
+    from app.config import settings
+    from app.integrations.llm_client import LLMClient
+
+    key = "AKIA" + "Z7Q4" * 4
+    monkeypatch.setattr(settings, "llm_api_key", "test")
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    client = LLMClient()
+    sent = []
+
+    async def fake_groq(system_prompt, user_message, *args, **kwargs):
+        sent.append(user_message)
+        # the model quotes the line it saw — placeholder included
+        evidence = next(l for l in user_message.splitlines() if "AWS_KEY" in l)
+        return _response({"findings": [{"evidence": evidence}]})
+
+    monkeypatch.setattr(client, "_call_groq", fake_groq)
+    resp = asyncio.run(client.call("sys", f'+AWS_KEY = "{key}"\n'))
+    assert key not in sent[0] and "<REDACTED_SECRET_1>" in sent[0]
+    assert key in resp.parsed_json["findings"][0]["evidence"]

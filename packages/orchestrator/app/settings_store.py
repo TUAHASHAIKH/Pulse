@@ -36,6 +36,7 @@ DEFAULTS = {
     "max_findings_per_agent": 10,   # non-critical cap; criticals always kept
     "max_findings_per_file": 3,     # non-critical cap per file
     "strict_evidence_validation": True,
+    "redact_secrets": True,         # replace credentials with placeholders before LLM calls
     "static_analysis": True,        # run ruff / bandit / secrets / parsers / eslint
 }
 
