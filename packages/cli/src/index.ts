@@ -29,6 +29,7 @@ import { ciReviewCommand } from "./commands/ci.js";
 import { stopCommand } from "./commands/stop.js";
 import { statusCommand } from "./commands/status.js";
 import { hooksCommand } from "./commands/hooks.js";
+import { cacheCommand } from "./commands/cache.js";
 import { getCliVersion } from "./utils/version.js";
 
 const program = new Command();
@@ -111,6 +112,16 @@ program
   .argument("<action>", "install | uninstall | status")
   .action(async (action: string) => {
     await hooksCommand(action);
+  });
+
+// ─── pulse cache ───
+
+program
+  .command("cache")
+  .description("Show or clear the cached LLM replies (.pulse/cache/llm)")
+  .argument("<action>", "status | clear")
+  .action(async (action: string) => {
+    await cacheCommand(action);
   });
 
 // ─── pulse stop ───
