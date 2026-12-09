@@ -250,6 +250,11 @@ class RepairResult(BaseModel):
         ...,
         description="Index of the finding in the agent's results that this repair targets"
     )
+    finding_indices: list[int] = Field(
+        default_factory=list,
+        description="Every finding this patch fixes (several when they share code); "
+                    "empty means just finding_index"
+    )
     finding_title: str = Field(
         default="",
         description="Title of the finding being repaired (for display)"
@@ -300,6 +305,11 @@ class RepairResult(BaseModel):
 
 # ─── API Request/Response Models ───
 
+
+
+    def covers(self, finding_index: int) -> bool:
+        """True if this patch fixes that finding (alone or as part of a group)."""
+        return finding_index == self.finding_index or finding_index in self.finding_indices
 
 class ReviewAPIRequest(BaseModel):
     """

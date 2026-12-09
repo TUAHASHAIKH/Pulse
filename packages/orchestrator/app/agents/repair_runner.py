@@ -56,8 +56,17 @@ async def run_repair(
     changed_files: list[str],
     project_path: Optional[str] = None,
     test_command: Optional[str] = None,
+    related: Optional[list[tuple[int, Finding]]] = None,
 ) -> RepairResult:
+    """
+    Repair `finding` (and the `related` findings in the same code, from the
+    repair planner) with one patch, tested in a sandbox.
+    """
     start_time = time.time()
+    related = related or []
+    related_findings = [f for _, f in related]
+    indices = [finding_index, *(i for i, _ in related)] if related else []
+    title = " + ".join([finding.title, *(f.title for f in related_findings)])
     max_attempts = int(get_setting("repair_max_attempts", 3))
 
     if not test_command:
@@ -70,7 +79,8 @@ async def run_repair(
 
     await emit_event("repair_started", {
         "finding_index": finding_index,
-        "finding_title": finding.title,
+        "finding_indices": indices,
+        "finding_title": title,
         "finding_file": finding.file,
         "max_attempts": max_attempts,
     })
@@ -87,6 +97,7 @@ async def run_repair(
 
         await emit_event("repair_attempt", {
             "finding_index": finding_index,
+            "finding_indices": indices,
             "attempt": attempt,
             "max_attempts": max_attempts,
             "status": "generating_fix",
@@ -97,6 +108,7 @@ async def run_repair(
             diff=diff,
             previous_errors=previous_errors if previous_errors else None,
             project_root=project_path,
+            related=related_findings or None,
         )
 
         last_patch = fix_result["patch"]
@@ -124,6 +136,7 @@ async def run_repair(
 
         await emit_event("repair_attempt", {
             "finding_index": finding_index,
+            "finding_indices": indices,
             "attempt": attempt,
             "max_attempts": max_attempts,
             "status": "testing_fix",
@@ -148,7 +161,8 @@ async def run_repair(
                     duration = time.time() - start_time
                     result = RepairResult(
                         finding_index=finding_index,
-                        finding_title=finding.title,
+                        finding_indices=indices,
+                        finding_title=title,
                         finding_file=finding.file,
                         patch=last_patch,
                         explanation=last_explanation,
@@ -161,7 +175,8 @@ async def run_repair(
                     )
                     await emit_event("repair_succeeded", {
                         "finding_index": finding_index,
-                        "finding_title": finding.title,
+                        "finding_indices": indices,
+                        "finding_title": title,
                         "attempt": attempt,
                         "patch": last_patch,
                         "explanation": last_explanation,
@@ -196,7 +211,8 @@ async def run_repair(
             )
             result = RepairResult(
                 finding_index=finding_index,
-                finding_title=finding.title,
+                finding_indices=indices,
+                finding_title=title,
                 finding_file=finding.file,
                 patch=last_patch,
                 explanation=last_explanation,
@@ -209,7 +225,8 @@ async def run_repair(
             )
             await emit_event("repair_succeeded", {
                 "finding_index": finding_index,
-                "finding_title": finding.title,
+                "finding_indices": indices,
+                "finding_title": title,
                 "attempt": attempt,
                 "patch": last_patch,
                 "explanation": last_explanation,
@@ -230,7 +247,8 @@ async def run_repair(
 
     result = RepairResult(
         finding_index=finding_index,
-        finding_title=finding.title,
+        finding_indices=indices,
+        finding_title=title,
         finding_file=finding.file,
         patch=last_patch,
         explanation=last_explanation,
@@ -245,7 +263,8 @@ async def run_repair(
 
     await emit_event("repair_failed", {
         "finding_index": finding_index,
-        "finding_title": finding.title,
+        "finding_indices": indices,
+        "finding_title": title,
         "attempts": max_attempts,
         "error": error_msg,
         "duration": round(duration, 2),

@@ -26,16 +26,7 @@ def _load_system_prompt() -> str:
     return prompt_path.read_text(encoding="utf-8")
 
 
-def _build_user_message(
-    finding: Finding,
-    diff: str,
-    previous_errors: Optional[list[str]] = None,
-    project_root: Optional[str] = None,
-    parsed_diff: Optional[ParsedDiff] = None,
-) -> str:
-    parts: list[str] = []
-
-    parts.append("## Finding to Fix")
+def _describe_finding(parts: list[str], finding: Finding) -> None:
     parts.append(f"**File:** `{finding.file}` (line {finding.line})")
     parts.append(f"**Severity:** {finding.severity.value}")
     parts.append(f"**Category:** {finding.category}")
@@ -46,6 +37,27 @@ def _build_user_message(
     if finding.suggested_fix:
         parts.append(f"**Agent's Suggestion (UNVERIFIED HINT):** {finding.suggested_fix}")
     parts.append("")
+
+
+def _build_user_message(
+    finding: Finding,
+    diff: str,
+    previous_errors: Optional[list[str]] = None,
+    project_root: Optional[str] = None,
+    parsed_diff: Optional[ParsedDiff] = None,
+    related: Optional[list[Finding]] = None,
+) -> str:
+    parts: list[str] = []
+
+    if related:
+        everything = [finding, *related]
+        parts.append(f"## Findings to Fix ({len(everything)}, in the same code — fix ALL of them in ONE patch)")
+        for n, f in enumerate(everything, 1):
+            parts.append(f"### Finding {n}")
+            _describe_finding(parts, f)
+    else:
+        parts.append("## Finding to Fix")
+        _describe_finding(parts, finding)
 
     full_file = read_full_file(project_root, finding.file) if project_root else None
     if full_file:
@@ -112,20 +124,23 @@ async def generate_fix(
     previous_errors: Optional[list[str]] = None,
     model: Optional[str] = None,
     project_root: Optional[str] = None,
+    related: Optional[list[Finding]] = None,
 ) -> dict:
+    """Write a patch for `finding`, and for `related` findings in the same code too."""
     previous_errors = previous_errors or []
     start_time = time.time()
     attempt_num = len(previous_errors) + 1
 
     logger.info(
-        f"Repair Agent generating fix for '{finding.title}' "
+        f"Repair Agent generating fix for '{finding.title}'"
+        f"{f' and {len(related)} related finding(s)' if related else ''} "
         f"(attempt {attempt_num}, file: {finding.file})"
     )
 
     try:
         system_prompt = _load_system_prompt()
         user_message = _build_user_message(
-            finding, diff, previous_errors, project_root
+            finding, diff, previous_errors, project_root, related=related
         )
 
         response = await llm_client.call(

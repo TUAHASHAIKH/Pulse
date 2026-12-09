@@ -38,6 +38,15 @@ The patch MUST be in valid unified diff format:
 - Use `a/` and `b/` prefixes for file paths
 - Ensure line numbers in the `@@` header are accurate
 
+## Several Findings at Once
+
+Sometimes you receive **several findings** in the same piece of code (they were
+reported by different reviewers on the same or nearby lines). Fix ALL of them in
+ONE patch: separate patches for the same lines would conflict with each other.
+Make sure each fix still holds with the others applied, mention each finding in
+the explanation, and set confidence for the whole patch. If one of them cannot be
+fixed safely, fix the others and say which one you left and why.
+
 ## Important Rules
 
 1. Fix ONLY the specific issue described. Do not refactor surrounding code.
@@ -53,5 +62,5 @@ The patch MUST be in valid unified diff format:
 2. Context lines MUST be copy-pasted from the source file, character for character
 3. Line numbers in `@@` headers MUST match the source file's actual line numbers
 4. The reviewer's `suggested_fix` is an UNVERIFIED HINT — verify it against the file content
-5. Maximum 20 lines changed per patch
+5. Maximum 20 lines changed per patch (40 when fixing several findings at once)
 6. If file content doesn't match diff (branch drift), set confidence to 0.0
