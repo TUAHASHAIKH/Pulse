@@ -137,30 +137,51 @@ def _parse_patch_hunks(patch: str) -> dict[str, list[tuple[list[str], list[str],
     return file_hunks
 
 
+def _find_block(lines: list[str], block: list[str]) -> list[int]:
+    """Start positions where `block` matches whole lines (trailing spaces ignored)."""
+    n = len(block)
+    if n == 0:
+        return []
+    want = [b.rstrip() for b in block]
+    return [i for i in range(len(lines) - n + 1) if [l.rstrip() for l in lines[i:i + n]] == want]
+
+
 def _apply_hunks_to_content(
     content: str,
     hunks: list[tuple[list[str], list[str], list[str], list[str]]],
 ) -> tuple[bool, str, str]:
-    """Apply parsed hunks to in-memory file content. Returns (ok, new_content, error)."""
-    for old_lines_list, new_lines_list, removals_list, additions_list in hunks:
-        old_text = "\n".join(old_lines_list)
-        new_text = "\n".join(new_lines_list)
+    """
+    Apply parsed hunks to in-memory file content. Returns (ok, new_content, error).
 
-        if old_text in content:
-            content = content.replace(old_text, new_text, 1)
+    Matches WHOLE lines only. (It used to search for text inside the file, so
+    "line 2" could match the start of "line 20" and the wrong line was
+    rewritten.) Keeps the file's line endings.
+    """
+    eol = "\r\n" if "\r\n" in content else "\n"
+    trailing_newline = content.endswith(("\n", "\r"))
+    lines = content.splitlines()
+
+    for old_lines_list, new_lines_list, removals_list, additions_list in hunks:
+        old, new = list(old_lines_list), list(new_lines_list)
+        # a final empty context line comes from the patch's last newline, not the file
+        while old and new and old[-1] == "" and new[-1] == "":
+            old.pop()
+            new.pop()
+
+        at = _find_block(lines, old)
+        if len(at) == 1:
+            lines[at[0]:at[0] + len(old)] = new
             continue
 
         if removals_list:
-            removals_text = "\n".join(removals_list)
-            additions_text = "\n".join(additions_list)
-            if removals_text in content and content.count(removals_text) == 1:
-                content = content.replace(removals_text, additions_text, 1)
-            else:
-                return False, content, "Could not locate unique matching code block"
-        elif additions_list and not removals_list:
-            return False, content, "Context mismatch for additions-only hunk"
+            at = _find_block(lines, removals_list)
+            if len(at) == 1:
+                lines[at[0]:at[0] + len(removals_list)] = additions_list
+                continue
+            return False, content, "Could not locate unique matching code block"
+        return False, content, "Context mismatch for additions-only hunk"
 
-    return True, content, ""
+    return True, eol.join(lines) + (eol if trailing_newline and lines else ""), ""
 
 
 def _apply_patch_python_fallback(patch: str, project_root: str, simulate: bool = False) -> tuple[bool, list[str], str]:
@@ -188,7 +209,8 @@ def _apply_patch_python_fallback(patch: str, project_root: str, simulate: bool =
                 return False, files_changed, f"Target file not found: {rel_file}"
 
         try:
-            content = abs_path.read_text(encoding="utf-8", errors="replace")
+            # bytes, so Windows newline translation can't change the line endings
+            content = abs_path.read_bytes().decode("utf-8", errors="replace")
         except Exception as e:
             return False, files_changed, f"Could not read {abs_path}: {e}"
 
@@ -200,7 +222,7 @@ def _apply_patch_python_fallback(patch: str, project_root: str, simulate: bool =
         if content != original_content:
             if not simulate:
                 try:
-                    abs_path.write_text(content, encoding="utf-8")
+                    abs_path.write_bytes(content.encode("utf-8"))
                     files_changed.append(rel_file)
                 except Exception as e:
                     return False, files_changed, f"Could not write {abs_path}: {e}"
