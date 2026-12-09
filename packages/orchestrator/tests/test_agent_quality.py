@@ -124,10 +124,11 @@ def test_apply_post_parse_filters_caps_findings():
             explanation="x",
             confidence=0.9 - i * 0.01,
         )
-        for i in range(8)
+        for i in range(15)
     ]
     filtered = apply_post_parse_filters(findings, "code_quality")
-    assert len(filtered) <= 5
+    # Non-critical findings are capped per agent (default 10)
+    assert len(filtered) <= 10
 
 
 def test_parse_patch_hunks_and_apply_to_content():
