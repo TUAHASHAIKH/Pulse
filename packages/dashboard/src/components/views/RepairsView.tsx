@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { FolderOpen, GitBranch, MessageSquare, Wrench } from "lucide-react";
+import { CheckCheck, FolderOpen, GitBranch, MessageSquare, RefreshCw, Wrench } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { getOrchestratorUrl } from "../../lib/config";
 import { duration, sourceLabel } from "../../lib/format";
@@ -51,6 +51,10 @@ export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | nu
           </EmptyState>
         </div>
       ) : (
+        <>
+        {currentReview && !currentReview.isActive && (
+          <ApplyAllPanel key={currentReview.reviewId} reviewId={currentReview.reviewId} repairs={latestRepairs} repairsRunning={pulse.repairsRunning} />
+        )}
         <div className={styles.layout}>
           <section aria-label="Repair list" className={`${ui.card} ${styles.list}`}>
             {latestRepairs.map((r) => {
@@ -85,6 +89,7 @@ export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | nu
             />
           )}
         </div>
+        </>
       )}
     </div>
   );
@@ -103,6 +108,7 @@ function RepairDetail({
 }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [stale, setStale] = useState(false);
   const st = STATUS[repair.status] ?? STATUS.pending;
   const canDeliver = Boolean(repair.patch?.trim()) && repair.status !== "failed";
   const isPr = source === "github_pr";
@@ -118,6 +124,8 @@ function RepairDetail({
       });
       const data = await res.json();
       setNote({ ok: Boolean(data.success), text: data.message || (data.success ? "Done" : "Failed") });
+      // the file changed since this fix was written: offer to write it again
+      setStale(method === "apply-local" && !data.success);
     } catch (err) {
       setNote({ ok: false, text: `Could not reach the orchestrator: ${err}` });
     } finally {
@@ -234,8 +242,209 @@ function RepairDetail({
               {note.text}
             </div>
           )}
+          {stale && (
+            <div className={styles.actions}>
+              <RegenerateButton reviewId={reviewId} findingIndex={repair.finding_index} onDone={(text) => setNote({ ok: true, text })} />
+              <span className={styles.note}>Your file changed after this fix was written. A new fix is written against the current code.</span>
+            </div>
+          )}
         </div>
       )}
     </article>
+  );
+}
+
+/* ─── Regenerate one fix against the current code ─── */
+
+async function requestRepair(reviewId: string, findingIndex: number): Promise<string> {
+  try {
+    const res = await fetch(`${getOrchestratorUrl()}/api/repair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ review_id: reviewId, finding_index: findingIndex }),
+    });
+    const data = await res.json();
+    return data.message || (data.success ? "Writing a new fix" : "Could not start the repair");
+  } catch (err) {
+    return `Could not reach the orchestrator: ${err}`;
+  }
+}
+
+function RegenerateButton({ reviewId, findingIndex, onDone }: { reviewId: string; findingIndex: number; onDone: (text: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className={ui.btn}
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        onDone(await requestRepair(reviewId, findingIndex));
+      }}
+    >
+      <RefreshCw size={16} aria-hidden /> {busy ? "Regenerating…" : "Regenerate against current code"}
+    </button>
+  );
+}
+
+/* ─── Apply every verified fix in one step ─── */
+
+interface Outcome {
+  finding_index: number;
+  finding_indices: number[];
+  title: string;
+  file: string;
+  status: "fits" | "already_applied" | "conflict" | "skipped";
+  message: string;
+}
+
+interface BatchResponse {
+  success: boolean;
+  dry_run: boolean;
+  message: string;
+  outcomes: Outcome[];
+  files_changed: string[];
+}
+
+const OUTCOME: Record<Outcome["status"], { label: string; className: string }> = {
+  fits: { label: "Fits", className: ui.pillOk },
+  already_applied: { label: "Already applied", className: ui.pill },
+  conflict: { label: "Out of date", className: ui.pillCrit },
+  skipped: { label: "Not verified", className: ui.pillWarn },
+};
+
+function ApplyAllPanel({ reviewId, repairs, repairsRunning }: { reviewId: string; repairs: RepairResult[]; repairsRunning: Set<number> }) {
+  const [check, setCheck] = useState<BatchResponse | null>(null);
+  const [done, setDone] = useState<BatchResponse | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [regenerating, setRegenerating] = useState<Record<number, string>>({});
+
+  const verified = repairs.filter((r) => r.status === "succeeded" && r.patch?.trim()).length;
+  // a repair finished or was replaced since the check: the check is out of date
+  const signature = repairs.map((r) => `${r.finding_index}:${r.status}:${r.patch?.length ?? 0}`).join("|");
+  const [checkedFor, setCheckedFor] = useState("");
+  const checkIsCurrent = check !== null && checkedFor === signature;
+
+  if (verified === 0) return null;
+
+  const call = async (dryRun: boolean, only?: number[]): Promise<BatchResponse | null> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`${getOrchestratorUrl()}/api/fix/apply-all`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ review_id: reviewId, dry_run: dryRun, only: only ?? null }),
+      });
+      const data = (await res.json()) as Partial<BatchResponse>;
+      if (!res.ok || typeof data.success !== "boolean") {
+        setError(data.message || "The orchestrator could not check the fixes. Is it up to date?");
+        return null;
+      }
+      return { dry_run: dryRun, message: "", files_changed: [], ...data, outcomes: data.outcomes ?? [] } as BatchResponse;
+    } catch (err) {
+      setError(`Could not reach the orchestrator: ${err}`);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCheck = async () => {
+    setDone(null);
+    const data = await call(true);
+    if (data) {
+      setCheck(data);
+      setCheckedFor(signature);
+    }
+  };
+
+  const apply = async (only?: number[]) => {
+    const data = await call(false, only);
+    if (data) {
+      setDone(data);
+      if (data.success) setCheck(null);
+    }
+  };
+
+  const outcomes = checkIsCurrent ? check.outcomes : [];
+  const fits = outcomes.filter((o) => o.status === "fits");
+  const conflicts = outcomes.filter((o) => o.status === "conflict");
+
+  return (
+    <section aria-label="Apply all fixes" className={`${ui.card} ${styles.applyAll}`}>
+      <div className={styles.applyHead}>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <h2 className={ui.cardTitle}>Apply all verified fixes</h2>
+          <p className={styles.note}>
+            {verified} verified fix{verified === 1 ? "" : "es"}. They are checked together first: either all of them land in your files or nothing changes.
+          </p>
+        </div>
+        {!checkIsCurrent ? (
+          <button type="button" className={ui.btnPrimary} onClick={runCheck} disabled={busy}>
+            <CheckCheck size={16} aria-hidden /> {busy ? "Checking…" : "Check fixes"}
+          </button>
+        ) : conflicts.length === 0 && fits.length > 0 ? (
+          <button type="button" className={ui.btnPrimary} onClick={() => apply()} disabled={busy}>
+            <FolderOpen size={16} aria-hidden /> {busy ? "Applying…" : `Apply ${fits.length} fix${fits.length === 1 ? "" : "es"}`}
+          </button>
+        ) : (
+          <button type="button" className={ui.btn} onClick={runCheck} disabled={busy}>
+            <CheckCheck size={16} aria-hidden /> Check again
+          </button>
+        )}
+      </div>
+
+      {checkIsCurrent && (
+        <>
+          <p className={styles.note} role="status" style={{ color: conflicts.length ? "var(--warn)" : "var(--ok)" }}>
+            {check.message}
+          </p>
+          <ul className={styles.outcomes}>
+            {outcomes.map((o) => (
+              <li key={o.finding_index}>
+                <span className={OUTCOME[o.status].className}>{OUTCOME[o.status].label}</span>
+                <span className={styles.outcomeTitle}>{o.title}</span>
+                <span className={styles.itemMeta}>{o.file}</span>
+                {o.status === "conflict" &&
+                  (o.finding_indices.some((i) => repairsRunning.has(i)) ? (
+                    <span className={styles.note}>Regenerating…</span>
+                  ) : regenerating[o.finding_index] ? (
+                    <span className={styles.note}>{regenerating[o.finding_index]}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`${ui.btn} ${ui.btnSmall}`}
+                      onClick={async () => {
+                        const msg = await requestRepair(reviewId, o.finding_index);
+                        setRegenerating((m) => ({ ...m, [o.finding_index]: msg }));
+                      }}
+                    >
+                      <RefreshCw size={14} aria-hidden /> Regenerate
+                    </button>
+                  ))}
+              </li>
+            ))}
+          </ul>
+          {conflicts.length > 0 && fits.length > 0 && (
+            <div className={styles.actions}>
+              <button type="button" className={ui.btn} onClick={() => apply(fits.map((o) => o.finding_index))} disabled={busy}>
+                <FolderOpen size={16} aria-hidden /> Apply the {fits.length} that fit
+              </button>
+              <span className={styles.note}>The out-of-date ones can be regenerated and applied after.</span>
+            </div>
+          )}
+        </>
+      )}
+
+      {done && (
+        <p role="status" className={styles.note} style={{ color: done.success ? "var(--ok)" : "var(--crit)" }}>
+          {done.message}
+          {done.success && done.files_changed.length > 0 && ` (${done.files_changed.join(", ")})`}
+        </p>
+      )}
+      {error && <p className={styles.error}>{error}</p>}
+    </section>
   );
 }
