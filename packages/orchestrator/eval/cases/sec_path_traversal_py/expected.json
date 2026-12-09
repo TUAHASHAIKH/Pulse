@@ -1,0 +1,14 @@
+{
+  "description": "user-supplied filename joined to a directory and served",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "server/files.py",
+      "line": 12,
+      "categories": [
+        "path-traversal",
+        "missing-validation"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "description": "one query per order inside a loop",
+  "expected": [
+    {
+      "agent": "performance",
+      "file": "shop/reports.py",
+      "line": 8,
+      "categories": [
+        "n-plus-one",
+        "performance"
+      ]
+    }
+  ]
+}

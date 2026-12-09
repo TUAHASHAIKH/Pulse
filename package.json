@@ -1,7 +1,7 @@
 {
   "name": "pulse",
   "version": "0.1.0",
-  "description": "Autonomous multi-agent DevOps system — AI-powered code review, automated repair, and production self-healing",
+  "description": "Autonomous multi-agent DevOps system \u2014 AI-powered code review, automated repair, and production self-healing",
   "private": true,
   "workspaces": [
     "packages/cli",
@@ -13,7 +13,8 @@
     "dev:cli": "cd packages/cli && npm run dev",
     "build:cli": "cd packages/cli && npm run build",
     "build:dashboard": "cd packages/dashboard && npm run build",
-    "test:orchestrator": "cd packages/orchestrator && python -m pytest tests/ -v"
+    "test:orchestrator": "cd packages/orchestrator && python -m pytest tests/ -v",
+    "eval:orchestrator": "cd packages/orchestrator && python -m eval.run_eval"
   },
   "repository": {
     "type": "git",

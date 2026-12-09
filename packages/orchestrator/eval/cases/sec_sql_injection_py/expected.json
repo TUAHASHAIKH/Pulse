@@ -1,0 +1,14 @@
+{
+  "description": "f-string SQL query built from a function argument",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "app/users.py",
+      "line": 18,
+      "categories": [
+        "sql-injection",
+        "missing-validation"
+      ]
+    }
+  ]
+}

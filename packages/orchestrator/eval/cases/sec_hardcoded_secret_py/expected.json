@@ -1,0 +1,13 @@
+{
+  "description": "live Stripe key committed to source, replacing an env lookup",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "billing/payments.py",
+      "line": 5,
+      "categories": [
+        "hardcoded-secret"
+      ]
+    }
+  ]
+}

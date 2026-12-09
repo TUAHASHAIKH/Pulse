@@ -1,0 +1,14 @@
+{
+  "description": "O(n*m) membership check while merging two lists",
+  "expected": [
+    {
+      "agent": "performance",
+      "file": "src/lib/users.ts",
+      "line": 9,
+      "categories": [
+        "inefficient-loop",
+        "performance"
+      ]
+    }
+  ]
+}

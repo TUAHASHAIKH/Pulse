@@ -1,0 +1,14 @@
+{
+  "description": "missing colon after a function signature",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "utils/pricing.py",
+      "line": 5,
+      "categories": [
+        "syntax-error",
+        "syntax"
+      ]
+    }
+  ]
+}

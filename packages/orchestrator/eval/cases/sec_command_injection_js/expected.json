@@ -1,0 +1,13 @@
+{
+  "description": "query parameter interpolated into a shell command",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "src/routes/ping.js",
+      "line": 8,
+      "categories": [
+        "command-injection"
+      ]
+    }
+  ]
+}

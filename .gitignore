@@ -50,3 +50,6 @@ docker-compose.override.yml
 packages/cli/dashboard/
 packages/cli/orchestrator/
 packages/cli/dist/
+
+# Eval run reports (copy one elsewhere to keep a baseline)
+packages/orchestrator/eval/results/

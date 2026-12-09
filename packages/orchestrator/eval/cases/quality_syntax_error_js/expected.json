@@ -1,0 +1,15 @@
+{
+  "description": "if-block never closed, function brace mismatched",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "src/format.js",
+      "line": 3,
+      "categories": [
+        "syntax-error",
+        "syntax"
+      ],
+      "line_tolerance": 4
+    }
+  ]
+}
