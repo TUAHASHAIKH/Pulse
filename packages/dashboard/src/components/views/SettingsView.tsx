@@ -41,7 +41,7 @@ const DEFAULTS: Settings = {
   llm_cache_days: 7,
   auto_repair: true,
   repair_max_attempts: 3,
-  repair_min_confidence: 0.7,
+  repair_min_confidence: 0.6,
   repair_concurrency: 2,
   fix_delivery: "ask",
 };
@@ -163,6 +163,7 @@ export function SettingsView({ isConnected }: { isConnected: boolean }) {
             {draft.llm_cache && (
               <NumberRow id="cache_days" label="Keep cached replies for" min={1} max={90} unit="days" value={draft.llm_cache_days} onChange={(v) => set("llm_cache_days", v)} />
             )}
+            <CacheRow />
           </Section>
 
           <Section id="repair" title="Repairs" desc="Fixes are written by the repair agent and tested in a Docker sandbox">
@@ -216,6 +217,56 @@ export function SettingsView({ isConnected }: { isConnected: boolean }) {
 }
 
 /* ─── Pieces ─── */
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Size of .pulse/cache/llm with a button to empty it. */
+function CacheRow() {
+  const [stats, setStats] = useState<{ entries: number; bytes: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch(`${getOrchestratorUrl()}/api/cache`)
+      .then((r) => r.json())
+      .then(setStats)
+      .catch(() => setStats(null));
+  }, []);
+
+  const clear = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(`${getOrchestratorUrl()}/api/cache`, { method: "DELETE" });
+      const data = await res.json();
+      setStats({ entries: 0, bytes: 0 });
+      setNote(`Cleared ${data.entries} cached repl${data.entries === 1 ? "y" : "ies"} (${formatBytes(data.bytes)})`);
+    } catch (e) {
+      setNote(`Could not reach the orchestrator: ${e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Row
+      label="Cached replies"
+      hint={
+        note ??
+        (stats
+          ? `${stats.entries} repl${stats.entries === 1 ? "y" : "ies"} · ${formatBytes(stats.bytes)} in .pulse/cache/llm`
+          : "Stored in .pulse/cache/llm")
+      }
+    >
+      <button type="button" className={ui.btn} onClick={clear} disabled={busy || stats?.entries === 0}>
+        {busy ? "Clearing…" : "Clear cache"}
+      </button>
+    </Row>
+  );
+}
 
 function Section({ id, title, desc, children }: { id: string; title: string; desc?: string; children: ReactNode }) {
   return (
