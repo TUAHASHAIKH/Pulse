@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { Sidebar, type ViewId } from "../components/shell/Sidebar";
 import { LiveRunView } from "../components/views/LiveRunView";
 import { FindingsView } from "../components/views/FindingsView";
-import { RepairPanel } from "../components/RepairPanel/RepairPanel";
+import { RepairsView } from "../components/views/RepairsView";
 import { SettingsPanel } from "../components/Settings/SettingsPanel";
 import { OverviewView } from "../components/views/OverviewView";
 import { getOrchestratorUrl } from "../lib/config";
@@ -59,9 +59,7 @@ export default function Dashboard() {
             }}
           />
         )}
-        {view === "repairs" && (
-          <RepairPanel repairs={pulse.latestRepairs} reviewId={pulse.currentReviewId} reviewSource={pulse.currentReview?.source || "cli"} />
-        )}
+        {view === "repairs" && <RepairsView pulse={pulse} focus={repairFocus} />}
         {view === "settings" && <SettingsPanel />}
       </main>
     </div>
