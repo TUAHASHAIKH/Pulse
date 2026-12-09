@@ -13,7 +13,13 @@ python -m eval.run_eval --dry-run        # check cases are well-formed (no LLM c
 python -m eval.run_eval                  # run all cases
 python -m eval.run_eval --cases sec_     # only security cases
 python -m eval.run_eval --min-f1 0.7     # exit 1 below this F1 (for CI)
+python -m eval.run_eval --no-static      # same cases without the static-analysis stage
+python -m eval.run_eval --repeat 3       # LLM output varies: sum counts over 3 runs
 ```
+
+Compare a normal run with `--no-static` to see what the deterministic tools
+(ruff, Bandit, secrets, parsers) add. Each case line shows `static=A+Bh`:
+A findings guaranteed by the tools, B hints passed to the agents.
 
 Or from the repo root: `npm run eval:orchestrator`.
 

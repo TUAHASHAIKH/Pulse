@@ -1,5 +1,5 @@
 {
-  "description": "typo: assigns `totl`, returns undefined `total` (NameError)",
+  "description": "typo: assigns `totl` (never used), returns undefined `total` (NameError)",
   "expected": [
     {
       "agent": "code_quality",
@@ -9,6 +9,14 @@
         "bug",
         "anti-pattern",
         "naming"
+      ]
+    },
+    {
+      "agent": "code_quality",
+      "file": "cart/pricing.py",
+      "line": 9,
+      "categories": [
+        "dead-code"
       ]
     }
   ]

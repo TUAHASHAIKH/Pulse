@@ -150,6 +150,7 @@ class CaseRun:
     seconds: float
     agents_run: list[str]
     errors: list[str]
+    label: str = ""
     static_auto: int = 0
     static_hints: int = 0
 
@@ -242,7 +243,7 @@ def report(runs: list[CaseRun], out_path: Path) -> Counts:
     for run in runs:
         s = run.score.overall
         flag = "OK  " if s.fp == 0 and s.fn == 0 else "MISS"
-        print(f"  [{flag}] {run.case.id:32s} tp {s.tp} fp {s.fp} fn {s.fn}  "
+        print(f"  [{flag}] {(run.label or run.case.id):32s} tp {s.tp} fp {s.fp} fn {s.fn}  "
               f"{run.seconds:5.1f}s {run.tokens:6d} tok  agents={','.join(run.agents_run) or '-'}"
               + (f"  static={run.static_auto}+{run.static_hints}h" if STATIC_ENABLED else ""))
         for e in run.score.false_negatives:
@@ -272,7 +273,7 @@ def report(runs: list[CaseRun], out_path: Path) -> Counts:
         "total_tokens": total_tokens,
         "cases": [
             {
-                "id": r.case.id,
+                "id": r.label or r.case.id,
                 "agents_run": r.agents_run,
                 "seconds": r.seconds,
                 "tokens": r.tokens,
@@ -333,7 +334,15 @@ async def main_async(args: argparse.Namespace) -> int:
             print(f"  running {case.id}...")
             return await run_case(case)
 
-    runs = await asyncio.gather(*(guarded(c) for c in cases))
+    runs: list[CaseRun] = []
+    for i in range(args.repeat):
+        if args.repeat > 1:
+            print(f"  -- repeat {i + 1}/{args.repeat}")
+        batch = await asyncio.gather(*(guarded(c) for c in cases))
+        if args.repeat > 1:
+            for run in batch:
+                run.label = f"{run.case.id}#{i + 1}"
+        runs.extend(batch)
     out = Path(args.out) if args.out else RESULTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}.json"
     overall = report(list(runs), out)
 
@@ -350,6 +359,8 @@ def main() -> None:
     parser.add_argument("--concurrency", type=int, default=2, help="cases run in parallel (default 2)")
     parser.add_argument("--out", help="report path (default eval/results/<timestamp>.json)")
     parser.add_argument("--min-f1", type=float, help="exit 1 if overall F1 is below this")
+    parser.add_argument("--repeat", type=int, default=1,
+                        help="run every case N times and sum the counts (LLM output varies)")
     parser.add_argument("--no-static", action="store_true",
                         help="disable the static-analysis stage (to measure what it adds)")
     args = parser.parse_args()
