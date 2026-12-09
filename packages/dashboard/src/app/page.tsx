@@ -15,6 +15,15 @@ export default function Dashboard() {
   const [view, setView] = useState<ViewId>("overview");
   const [repairFocus, setRepairFocus] = useState<number | null>(null);
   const pulse = usePulseSocket();
+  const { openReview: loadSavedReview, currentReview } = pulse;
+
+  /** Show a review's findings: the one on screen, or load it from .pulse/history. */
+  const openReview = useCallback(
+    async (reviewId: string) => {
+      if (reviewId === currentReview?.reviewId || (await loadSavedReview(reviewId))) setView("findings");
+    },
+    [currentReview?.reviewId, loadSavedReview]
+  );
 
   const runReview = useCallback(async () => {
     setView("live");
@@ -45,7 +54,7 @@ export default function Dashboard() {
       />
       <main className={styles.main}>
         {view === "overview" && (
-          <OverviewView pulse={pulse} onRunReview={runReview} onFullAudit={runFullAudit} onOpenFindings={() => setView("findings")} />
+          <OverviewView pulse={pulse} onRunReview={runReview} onFullAudit={runFullAudit} onOpenReview={openReview} />
         )}
         {view === "live" && (
           <LiveRunView pulse={pulse} onRunReview={runReview} onFullAudit={runFullAudit} onOpenFindings={() => setView("findings")} />

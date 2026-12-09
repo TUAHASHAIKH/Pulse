@@ -21,12 +21,12 @@ export function OverviewView({
   pulse,
   onRunReview,
   onFullAudit,
-  onOpenFindings,
+  onOpenReview,
 }: {
   pulse: Pulse;
   onRunReview: () => void;
   onFullAudit: () => void;
-  onOpenFindings: () => void;
+  onOpenReview: (reviewId: string) => void;
 }) {
   const { reviewHistory, metrics, agentFindings, staticAnalysis, currentReview, isConnected } = pulse;
   const [settings, setSettings] = useState<HookSettings | null>(null);
@@ -51,7 +51,7 @@ export function OverviewView({
 
   return (
     <div className={ui.page}>
-      <PageHeader crumb="this session" title="Overview">
+      <PageHeader crumb="this project" title="Overview">
         <button type="button" className={ui.btn} onClick={onFullAudit} disabled={isActive || !isConnected}>
           <ScanSearch size={16} aria-hidden /> Full audit
         </button>
@@ -84,7 +84,7 @@ export function OverviewView({
             {last ? (
               <>
                 {last.critical + last.warning + last.info} finding(s) · {timeAgo(last.completedAt)} ·{" "}
-                <button type="button" className={`${ui.btnQuiet} ${ui.btnSmall}`} style={{ height: 24, padding: "0 6px", color: "var(--accent)" }} onClick={onOpenFindings}>
+                <button type="button" className={`${ui.btnQuiet} ${ui.btnSmall}`} style={{ height: 24, padding: "0 6px", color: "var(--accent)" }} onClick={() => onOpenReview(last.reviewId)}>
                   Open
                 </button>
               </>
@@ -156,10 +156,13 @@ export function OverviewView({
       </div>
 
       <section aria-label="Recent reviews" className={ui.card} style={{ padding: "8px 6px 6px" }}>
-        <h2 className={ui.cardTitle} style={{ padding: "12px 14px 8px" }}>Recent reviews</h2>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", padding: "12px 14px 8px" }}>
+          <h2 className={ui.cardTitle} style={{ flex: 1 }}>Recent reviews</h2>
+          <span className={ui.muted} style={{ fontSize: 12 }}>saved on this machine in .pulse/history</span>
+        </div>
         {reviewHistory.length === 0 ? (
           <p className={ui.muted} style={{ fontSize: 13, padding: "4px 14px 14px" }}>
-            Reviews run while the dashboard is open are listed here.
+            Every review — from the dashboard, `pulse review` or a git push — is listed here.
           </p>
         ) : (
           <div style={{ overflowX: "auto" }}>
@@ -172,10 +175,11 @@ export function OverviewView({
                   <th>Duration</th>
                   <th>Findings</th>
                   <th>Result</th>
+                  <th><span className="sr-only">Open</span></th>
                 </tr>
               </thead>
               <tbody>
-                {reviewHistory.slice(0, 10).map((r, i) => (
+                {reviewHistory.slice(0, 15).map((r, i) => (
                   <tr key={`${r.reviewId}-${i}`}>
                     <td className={ui.mono} style={{ color: "var(--accent)" }}>{r.reviewId.slice(0, 8)}</td>
                     <td>{sourceLabel(r.source)}</td>
@@ -186,6 +190,19 @@ export function OverviewView({
                       <span style={{ color: "var(--info)" }}>{r.info}</span>
                     </td>
                     <td style={{ color: verdictColor(r) }}>{verdict(r)}</td>
+                    <td style={{ textAlign: "right" }}>
+                      {r.status !== "cancelled" && (r.saved || r.reviewId === pulse.currentReview?.reviewId) && (
+                        <button
+                          type="button"
+                          className={`${ui.btnQuiet} ${ui.btnSmall}`}
+                          style={{ color: "var(--accent)" }}
+                          onClick={() => onOpenReview(r.reviewId)}
+                          aria-label={`Open review ${r.reviewId.slice(0, 8)}`}
+                        >
+                          Open
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -198,6 +215,7 @@ export function OverviewView({
 }
 
 function verdict(r: ReviewSummary): string {
+  if (r.status === "cancelled") return "Cancelled";
   if (r.agentErrors) return "Incomplete";
   if (r.critical) return "Critical findings";
   return "Passed";
@@ -205,14 +223,15 @@ function verdict(r: ReviewSummary): string {
 
 function verdictColor(r?: ReviewSummary): string {
   if (!r) return "var(--text)";
+  if (r.status === "cancelled") return "var(--text-dim)";
   if (r.agentErrors) return "var(--warn)";
   return r.critical ? "var(--crit)" : "var(--ok)";
 }
 
 function FindingsChart({ history }: { history: ReviewSummary[] }) {
-  const items = history.slice(0, 12).reverse(); // oldest → newest, left → right
+  const items = history.filter((r) => r.status !== "cancelled").slice(0, 12).reverse(); // oldest → newest, left → right
   if (items.length === 0) {
-    return <p className={ui.muted} style={{ fontSize: 13 }}>No reviews yet this session.</p>;
+    return <p className={ui.muted} style={{ fontSize: 13 }}>No reviews yet.</p>;
   }
   const max = Math.max(1, ...items.map((r) => r.critical + r.warning + r.info));
   const h = (n: number) => `${(n / max) * 170}px`;
