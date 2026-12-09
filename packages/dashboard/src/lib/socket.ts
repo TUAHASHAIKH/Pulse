@@ -94,6 +94,8 @@ export interface AgentResult {
 
 export interface RepairResult {
   finding_index: number;
+  /** Every finding this patch fixes, when several share the same code (empty: just finding_index) */
+  finding_indices?: number[];
   finding_title: string;
   finding_file: string;
   patch: string;
@@ -152,6 +154,11 @@ export interface ReviewSession {
   cancelled: boolean;
   /** Opened from .pulse/history rather than watched live */
   saved: boolean;
+}
+
+/** True if this repair's patch fixes that finding (alone or as part of a group). */
+export function repairCovers(r: RepairResult, findingIndex: number): boolean {
+  return r.finding_index === findingIndex || (r.finding_indices ?? []).includes(findingIndex);
 }
 
 /* ─── Constants ─── */
@@ -480,14 +487,19 @@ export function usePulseSocket() {
             .filter((e) => e.type === "review_completed" && e.payload.review_id === currentReviewId)
             .flatMap((e) => (e.payload.repair_results || []) as RepairResult[]);
 
-    // Repairs requested later (POST /api/repair) replace or add by finding_index
-    const byIndex = new Map(base.map((r) => [r.finding_index, r]));
+    // Repairs requested later (POST /api/repair). Same rule as the orchestrator:
+    // a working patch replaces every repair it covers; a failed one only the
+    // requested finding's own repair, so a verified fix is never lost.
+    let list = [...base];
     for (const e of [...events].reverse()) {
-      if (e.type === "repair_completed" && e.payload.review_id === currentReviewId && e.payload.repair) {
-        byIndex.set(e.payload.finding_index, e.payload.repair as RepairResult);
-      }
+      if (e.type !== "repair_completed" || e.payload.review_id !== currentReviewId || !e.payload.repair) continue;
+      const repair = e.payload.repair as RepairResult;
+      const replaced =
+        repair.status === "failed" ? [e.payload.finding_index as number] : repair.finding_indices?.length ? repair.finding_indices : [repair.finding_index];
+      list = list.filter((r) => !replaced.some((i) => repairCovers(r, i)));
+      list.push(repair);
     }
-    return [...byIndex.values()].sort((a, b) => a.finding_index - b.finding_index);
+    return list.sort((a, b) => a.finding_index - b.finding_index);
   }, [events, currentReviewId, showingSaved, opened]);
 
   /** Findings with a repair running right now (auto or on request). */
@@ -496,8 +508,9 @@ export function usePulseSocket() {
     for (const e of [...events].reverse()) {
       const i = e.payload?.finding_index;
       if (typeof i !== "number") continue;
-      if (e.type === "repair_started") running.add(i);
-      if (e.type === "repair_succeeded" || e.type === "repair_failed" || e.type === "repair_completed") running.delete(i);
+      const all: number[] = e.payload?.finding_indices?.length ? e.payload.finding_indices : [i];
+      if (e.type === "repair_started") all.forEach((n) => running.add(n));
+      if (e.type === "repair_succeeded" || e.type === "repair_failed" || e.type === "repair_completed") all.forEach((n) => running.delete(n));
       if (e.type === "review_cancelled") running.clear();
     }
     return running;

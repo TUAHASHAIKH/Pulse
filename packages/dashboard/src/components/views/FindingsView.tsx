@@ -5,7 +5,7 @@ import { AlertCircle, CheckCircle2, Copy, Flag, ShieldCheck, Wrench } from "luci
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { getOrchestratorUrl } from "../../lib/config";
 import { agentLabel, duration, sourceLabel, timeAgo } from "../../lib/format";
-import type { AgentFinding, usePulseSocket } from "../../lib/socket";
+import { repairCovers, type AgentFinding, type usePulseSocket } from "../../lib/socket";
 import ui from "../ui/ui.module.css";
 import styles from "./Findings.module.css";
 
@@ -155,7 +155,7 @@ export function FindingsView({
               key={finding.index}
               finding={finding}
               reviewId={currentReview.reviewId}
-              repairStatus={latestRepairs.find((r) => r.finding_index === finding.index)?.status}
+              repairStatus={latestRepairs.find((r) => repairCovers(r, finding.index))?.status}
               repairing={repairsRunning.has(finding.index)}
               canRepair={!currentReview.isActive && !currentReview.cancelled}
               onOpenRepair={() => onOpenRepair(finding.index)}

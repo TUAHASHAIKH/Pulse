@@ -5,7 +5,7 @@ import { FolderOpen, GitBranch, MessageSquare, Wrench } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { getOrchestratorUrl } from "../../lib/config";
 import { duration, sourceLabel } from "../../lib/format";
-import type { RepairResult, usePulseSocket } from "../../lib/socket";
+import { repairCovers, type RepairResult, type usePulseSocket } from "../../lib/socket";
 import ui from "../ui/ui.module.css";
 import styles from "./Repairs.module.css";
 
@@ -27,7 +27,12 @@ export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | nu
   /* Repairs still running: results only arrive with review_completed */
   const running = Boolean(currentReview?.isActive && agentStates.get("repair")?.status === "running");
 
-  const repair = latestRepairs.find((r) => r.finding_index === selected) ?? latestRepairs[0] ?? null;
+  // `selected` is a finding index; a shared patch is found from any finding it fixes
+  const repair = (selected !== null ? latestRepairs.find((r) => repairCovers(r, selected)) : undefined) ?? latestRepairs[0] ?? null;
+  const fixes = (r: RepairResult) =>
+    (r.finding_indices?.length ? r.finding_indices : [r.finding_index]).map(
+      (i) => pulse.agentFindings.find((f) => f.index === i) ?? { index: i, title: `Finding ${i + 1}`, severity: "info" as const, file: r.finding_file, line: 0 }
+    );
 
   return (
     <div className={ui.page}>
@@ -70,14 +75,32 @@ export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | nu
             })}
           </section>
 
-          {repair && <RepairDetail key={repair.finding_index} repair={repair} reviewId={currentReview?.reviewId ?? ""} source={currentReview?.source} />}
+          {repair && (
+            <RepairDetail
+              key={repair.finding_index}
+              repair={repair}
+              fixes={fixes(repair)}
+              reviewId={currentReview?.reviewId ?? ""}
+              source={currentReview?.source}
+            />
+          )}
         </div>
       )}
     </div>
   );
 }
 
-function RepairDetail({ repair, reviewId, source }: { repair: RepairResult; reviewId: string; source?: string }) {
+function RepairDetail({
+  repair,
+  fixes,
+  reviewId,
+  source,
+}: {
+  repair: RepairResult;
+  fixes: { index: number; title: string; severity: string; file: string; line: number }[];
+  reviewId: string;
+  source?: string;
+}) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const st = STATUS[repair.status] ?? STATUS.pending;
@@ -134,6 +157,21 @@ function RepairDetail({ repair, reviewId, source }: { repair: RepairResult; revi
           <span className={styles.factValue}>{Math.round((repair.confidence || 0) * 100)}%</span>
         </div>
       </div>
+
+      {fixes.length > 1 && (
+        <div className={styles.fixes}>
+          <div className={styles.factLabel}>One patch for {fixes.length} findings in the same code, so they can&apos;t conflict</div>
+          <ul>
+            {fixes.map((f) => (
+              <li key={f.index}>
+                <span className={ui[`dot${f.severity}` as keyof typeof ui] ?? ui.dot} />
+                {f.title}
+                {f.line > 0 && <span className={styles.itemMeta}> · L{f.line}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {repair.explanation && <p className={styles.prose}>{repair.explanation}</p>}
 
