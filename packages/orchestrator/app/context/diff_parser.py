@@ -44,10 +44,35 @@ class ParsedDiff:
     files: list[str] = field(default_factory=list)
     hunks_by_file: dict[str, list[DiffHunk]] = field(default_factory=dict)
     added_lines: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
+    # True when the payload was whole files ("## File:" blocks, full audit)
+    # rather than a unified diff. Every line of every file is then "in scope".
+    full_file: bool = False
+
+    def resolve_file(self, file: str) -> str:
+        """
+        Map a path reported by an agent onto a path in this diff.
+        LLMs often return a basename ("login.py") or drop a prefix
+        ("auth/login.py" for "src/auth/login.py").
+        """
+        normalized = _normalize_path(file)
+        if normalized in self.added_lines or normalized in self.hunks_by_file:
+            return normalized
+        for known in self.files:
+            if known.endswith("/" + normalized) or normalized.endswith("/" + known):
+                return known
+        base = normalized.rsplit("/", 1)[-1]
+        matches = [f for f in self.files if f.rsplit("/", 1)[-1] == base]
+        if len(matches) == 1:
+            return matches[0]
+        return normalized
 
     def line_in_diff(self, file: str, line: int, tolerance: int = 3) -> bool:
         if line <= 0:
             return True
+        file = self.resolve_file(file)
+        if self.full_file:
+            total = len(self.added_lines.get(file, []))
+            return 1 <= line <= total + tolerance
         for hunk in self.hunks_by_file.get(file, []):
             start, end = hunk.new_line_range()
             if start - tolerance <= line <= end + tolerance:
@@ -60,6 +85,11 @@ class ParsedDiff:
     def to_dict(self) -> dict:
         return {
             "files": list(self.files),
+            "full_file": self.full_file,
+            "added_lines": {
+                path: [[num, content] for num, content in lines]
+                for path, lines in self.added_lines.items()
+            },
             "hunks_by_file": {
                 path: [
                     {
@@ -77,7 +107,12 @@ class ParsedDiff:
 
     @classmethod
     def from_dict(cls, data: dict) -> ParsedDiff:
-        parsed = cls(files=list(data.get("files", [])))
+        parsed = cls(
+            files=list(data.get("files", [])),
+            full_file=bool(data.get("full_file", False)),
+        )
+        for path, lines in (data.get("added_lines") or {}).items():
+            parsed.added_lines[path] = [(int(num), content) for num, content in lines]
         for path, hunks in (data.get("hunks_by_file") or {}).items():
             parsed.hunks_by_file[path] = [
                 DiffHunk(
@@ -110,6 +145,7 @@ def parse_diff(diff: str) -> ParsedDiff:
         return parsed
 
     if diff.lstrip().startswith("## File:"):
+        parsed.full_file = True
         for block in re.split(r"(?=^## File: )", diff, flags=re.MULTILINE):
             block = block.strip()
             if not block.startswith("## File:"):

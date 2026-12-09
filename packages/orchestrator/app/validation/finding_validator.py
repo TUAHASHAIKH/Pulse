@@ -53,13 +53,8 @@ def _evidence_in_diff(finding: Finding, diff: str, parsed: ParsedDiff, changed_f
         return True
 
     # Fallback to checking parsed hunks, resolving file name if it's just a basename
-    actual_file = finding.file
-    if actual_file not in parsed.added_lines:
-        for f in parsed.added_lines:
-            if f.endswith(actual_file) or actual_file.endswith(f.split("/")[-1]):
-                actual_file = f
-                break
-                
+    actual_file = parsed.resolve_file(finding.file)
+
     added_contents = [content.strip() for _, content in parsed.added_lines.get(actual_file, [])]
     
     # Are all evidence lines found in the added lines of the correct file?
