@@ -174,10 +174,16 @@ export function createSpinner(text: string): Ora {
 
 // ─── URL Display ───
 
+/** Dashboard link; tells the dashboard where the orchestrator is when it isn't on 8000. */
+export function dashboardUrl(dashboardPort: number, orchestratorPort: number): string {
+  const base = `http://localhost:${dashboardPort}`;
+  return orchestratorPort === 8000 ? base : `${base}/?api=${orchestratorPort}`;
+}
+
 export function printUrls(orchestratorPort: number, dashboardPort: number): void {
   printInfoBox("PULSE ACTIVE", [
     { key: "Orchestrator", value: `http://localhost:${orchestratorPort}`, color: "cyan" },
-    { key: "Dashboard", value: `http://localhost:${dashboardPort}`, color: "cyan" },
+    { key: "Dashboard", value: dashboardUrl(dashboardPort, orchestratorPort), color: "cyan" },
     { key: "API Docs", value: `http://localhost:${orchestratorPort}/docs`, color: "dim" },
   ]);
   

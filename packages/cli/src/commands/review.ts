@@ -27,6 +27,7 @@ import {
   createSpinner,
   printReviewSummary,
   printGuidanceBox,
+  dashboardUrl,
   printShutdown,
   PULSE_CYAN,
   PULSE_DIM,
@@ -395,10 +396,10 @@ async function handlePushReview(
 
   // ── Step 3: Open dashboard in browser ──
   try {
-    await openBrowser(`http://localhost:${dashboardPort}`);
+    await openBrowser(dashboardUrl(dashboardPort, orchestratorPort));
     printInfo("Dashboard opened in browser");
   } catch {
-    printInfo(`Dashboard available at http://localhost:${dashboardPort}`);
+    printInfo(`Dashboard available at ${dashboardUrl(dashboardPort, orchestratorPort)}`);
   }
 
   // ── Step 3.5: Wait for dashboard WebSocket to connect ──
@@ -652,7 +653,7 @@ async function getPushDiff(): Promise<string> {
  * Resolve paths to the bundled orchestrator and dashboard.
  * Same logic as start.ts — finds packages whether installed as npm or in monorepo.
  */
-function resolvePaths(): { orchestratorDir: string; dashboardDir: string } {
+export function resolvePaths(): { orchestratorDir: string; dashboardDir: string } {
   const __filename = fileURLToPath(import.meta.url);
   const __dirname = dirname(__filename);
 

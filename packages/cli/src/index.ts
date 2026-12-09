@@ -12,6 +12,7 @@
  *   pulse init     → interactive setup wizard
  *   pulse review   → trigger a review from the terminal
  *   pulse review --push → pre-push gate (auto-start, dashboard, confirm)
+ *   pulse review --ci   → CI mode: exit codes, --sarif / --json output files
  *   pulse hooks    → manage Git hooks for automatic reviews
  *   pulse stop     → graceful shutdown
  *   pulse status   → health check
@@ -24,6 +25,7 @@ import { Command } from "commander";
 import { startCommand } from "./commands/start.js";
 import { initCommand } from "./commands/init.js";
 import { reviewCommand } from "./commands/review.js";
+import { ciReviewCommand } from "./commands/ci.js";
 import { stopCommand } from "./commands/stop.js";
 import { statusCommand } from "./commands/status.js";
 import { hooksCommand } from "./commands/hooks.js";
@@ -75,7 +77,23 @@ program
   .option("--force", "Re-scan all files even if unchanged since last audit (use with --all)")
   .option("--push", "Pre-push gate: auto-start dashboard, review changes, confirm push")
   .option("-p, --port <port>", "Orchestrator port", "8000")
+  .option("--ci", "Non-interactive: plain output, exit code 1 on findings, 2 if the review can't run")
+  .option("--base <ref>", "Review <ref>...HEAD (e.g. origin/main) — implies --ci")
+  .option("--fail-on <severity>", "critical | warning | info | none (default critical) — implies --ci")
+  .option("--sarif <file>", "Write SARIF 2.1.0 for GitHub code scanning — implies --ci")
+  .option("--json <file>", "Write the raw review result as JSON — implies --ci")
   .action(async (opts) => {
+    if (opts.ci || opts.base || opts.failOn || opts.sarif || opts.json) {
+      await ciReviewCommand({
+        pr: opts.pr,
+        port: parseInt(opts.port, 10),
+        base: opts.base,
+        failOn: opts.failOn,
+        sarif: opts.sarif,
+        json: opts.json,
+      });
+      return;
+    }
     await reviewCommand({
       pr: opts.pr,
       port: parseInt(opts.port, 10),

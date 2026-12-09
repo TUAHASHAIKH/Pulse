@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { io, Socket } from "socket.io-client";
 import type { AgentStatus } from "./agents";
+import { getOrchestratorUrl } from "./config";
 
 /* ─── Types ─── */
 
@@ -89,7 +90,6 @@ export interface ReviewSession {
 
 /* ─── Constants ─── */
 
-const ORCHESTRATOR_URL = "http://localhost:8000";
 
 /* ─── Hook ─── */
 
@@ -99,7 +99,7 @@ export function usePulseSocket() {
   const [events, setEvents] = useState<PulseEvent[]>([]);
 
   useEffect(() => {
-    const socketInstance = io(ORCHESTRATOR_URL, {
+    const socketInstance = io(getOrchestratorUrl(), {
       path: "/socket.io",
       transports: ["websocket", "polling"],
     });

@@ -103,6 +103,30 @@ This launches both the **Python Orchestrator Backend** (`http://localhost:8000`)
 
 ---
 
+## 🤖 CI Mode
+
+`pulse review --ci` runs without prompts or a dashboard, prints a plain summary and
+exits with a code your pipeline can act on. If no orchestrator is running, it starts
+one for the review and stops it afterwards.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | No findings at or above `--fail-on` |
+| `1` | Findings at or above `--fail-on` |
+| `2` | The review could not run, or an agent failed (never a silent pass) |
+
+```bash
+pulse review --ci --base origin/main --fail-on warning --sarif pulse.sarif
+```
+
+- `--base <ref>` reviews `<ref>...HEAD`; without it, staged changes, then unstaged ones, then the last commit
+- `--fail-on critical|warning|info|none` (default `critical`)
+- `--sarif <file>` writes SARIF 2.1.0 for GitHub code scanning; `--json <file>` writes the raw result
+
+Using any of these flags turns on CI mode.
+
+---
+
 ## 🔕 Silencing False Positives
 
 - **Inline:** add `pulse-ignore` in a comment on the flagged line or the line above.

@@ -1,5 +1,6 @@
 "use client";
 
+import { getOrchestratorHost } from "../../lib/config";
 import { useState } from "react";
 import { Play, ScanSearch, Zap, Terminal } from "lucide-react";
 import { GlowDot } from "../shared/GlowDot";
@@ -61,7 +62,7 @@ export function CommandBar({ isConnected, onSimulate, onFullAudit }: CommandBarP
         <div className={styles.divider} />
         <div className={styles.statusMeta}>
           <Terminal size={12} className={styles.metaIcon} />
-          <span className={styles.metaText}>localhost:8000</span>
+          <span className={styles.metaText} suppressHydrationWarning>{getOrchestratorHost()}</span>
         </div>
       </div>
 

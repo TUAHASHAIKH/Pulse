@@ -1,5 +1,6 @@
 "use client";
 
+import { getOrchestratorUrl } from "../../lib/config";
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, FileCode, Shield } from "lucide-react";
@@ -26,7 +27,7 @@ function FindingCard({
     setSubmitting(true);
     setFeedback(null);
     try {
-      const res = await fetch("http://localhost:8000/api/feedback/false-positive", {
+      const res = await fetch(`${getOrchestratorUrl()}/api/feedback/false-positive`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

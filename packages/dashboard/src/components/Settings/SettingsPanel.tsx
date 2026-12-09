@@ -1,9 +1,9 @@
 "use client";
 
+import { getOrchestratorUrl } from "../../lib/config";
 import { useState, useEffect } from "react";
 import styles from "./SettingsPanel.module.css";
 
-const ORCHESTRATOR_URL = "http://localhost:8000";
 
 interface Settings {
   fix_delivery: "ask" | "local" | "pr_comment" | "branch";
@@ -39,7 +39,7 @@ export function SettingsPanel() {
   } | null>(null);
 
   useEffect(() => {
-    fetch(`${ORCHESTRATOR_URL}/api/settings`)
+    fetch(`${getOrchestratorUrl()}/api/settings`)
       .then((res) => res.json())
       .then((data) => {
         // Merge with defaults so new keys are always present
@@ -58,7 +58,7 @@ export function SettingsPanel() {
     setFeedback(null);
 
     try {
-      const res = await fetch(`${ORCHESTRATOR_URL}/api/settings`, {
+      const res = await fetch(`${getOrchestratorUrl()}/api/settings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings),

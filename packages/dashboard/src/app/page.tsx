@@ -1,5 +1,6 @@
 "use client";
 
+import { getOrchestratorUrl } from "../lib/config";
 import { useState, useCallback } from "react";
 import {
   Network,
@@ -46,7 +47,7 @@ export default function Dashboard() {
   } = usePulseSocket();
 
   const handleSimulate = useCallback(async () => {
-    await fetch("http://localhost:8000/api/review", {
+    await fetch(`${getOrchestratorUrl()}/api/review`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
@@ -54,7 +55,7 @@ export default function Dashboard() {
   }, []);
 
   const handleFullAudit = useCallback(async () => {
-    await fetch("http://localhost:8000/api/review/full", {
+    await fetch(`${getOrchestratorUrl()}/api/review/full`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ force: false }),

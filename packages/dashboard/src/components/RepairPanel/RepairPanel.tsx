@@ -1,11 +1,11 @@
 "use client";
 
+import { getOrchestratorUrl } from "../../lib/config";
 import { useState, useCallback } from "react";
 import { FolderOpen, MessageSquare, GitBranch } from "lucide-react";
 import type { RepairResult } from "../../lib/socket";
 import styles from "./RepairPanel.module.css";
 
-const ORCHESTRATOR_URL = "http://localhost:8000";
 
 interface RepairPanelProps {
   repairs: RepairResult[];
@@ -63,7 +63,7 @@ function RepairCard({
       setFeedback(null);
 
       try {
-        const res = await fetch(`${ORCHESTRATOR_URL}/api/fix/${method}`, {
+        const res = await fetch(`${getOrchestratorUrl()}/api/fix/${method}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
