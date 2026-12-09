@@ -41,7 +41,7 @@ export interface StaticAnalysisSummary {
   duration: number;
 }
 
-/** One finished review in this dashboard session. */
+/** One finished or cancelled review (this session, or saved in .pulse/history). */
 export interface ReviewSummary {
   reviewId: string;
   source: string;
@@ -51,6 +51,32 @@ export interface ReviewSummary {
   info: number;
   agentErrors: number;
   durationSeconds: number;
+  status: "completed" | "cancelled";
+  /** True when it came from .pulse/history and can be opened */
+  saved: boolean;
+}
+
+/** A review as saved by the orchestrator (GET /api/reviews/{id}). */
+export interface SavedReview {
+  review_id: string;
+  status: "completed" | "cancelled";
+  source: string;
+  started_at: number;
+  completed_at: number;
+  results: AgentResult[];
+  repair_results: RepairResult[];
+}
+
+interface SavedSummaryApi {
+  review_id: string;
+  status: "completed" | "cancelled";
+  source: string;
+  completed_at: number;
+  duration_seconds: number;
+  critical: number;
+  warning: number;
+  info: number;
+  agent_errors: number;
 }
 
 export interface AgentResult {
@@ -90,6 +116,8 @@ export interface PulseEvent {
     | "agent_started"
     | "agent_completed"
     | "review_completed"
+    | "review_cancelled"
+    | "repair_completed"
     | "repair_started"
     | "repair_attempt"
     | "repair_succeeded"
@@ -121,6 +149,9 @@ export interface ReviewSession {
   totalFindings?: number;
   results?: AgentResult[];
   isActive: boolean;
+  cancelled: boolean;
+  /** Opened from .pulse/history rather than watched live */
+  saved: boolean;
 }
 
 /* ─── Constants ─── */
@@ -173,6 +204,8 @@ export function usePulseSocket() {
     socketInstance.on("static_analysis_completed", (data) => addEvent("static_analysis_completed", data));
     socketInstance.on("findings_suppressed", (data) => addEvent("findings_suppressed", data));
     socketInstance.on("fix_delivered", (data) => addEvent("fix_delivered", data));
+    socketInstance.on("review_cancelled", (data) => addEvent("review_cancelled", data));
+    socketInstance.on("repair_completed", (data) => addEvent("repair_completed", data));
 
     setSocket(socketInstance);
 
@@ -225,22 +258,82 @@ export function usePulseSocket() {
           summary: event.payload?.summary || event.payload?.explanation,
         });
       }
+
+      if (event.type === "review_cancelled") {
+        for (const [id, st] of states) {
+          if (st.status === "running") states.set(id, { ...st, status: "idle", summary: "cancelled" });
+        }
+      }
     }
 
     return states;
   }, [events]);
 
+  /* ─── Saved reviews (.pulse/history) ─── */
+  const [savedReviews, setSavedReviews] = useState<ReviewSummary[]>([]);
+  const [opened, setOpened] = useState<{ record: SavedReview; at: number } | null>(null);
+
+  // Refetch when connecting and whenever a review or repair finishes
+  const finishedCount = events.filter(
+    (e) => e.type === "review_completed" || e.type === "review_cancelled" || e.type === "repair_completed"
+  ).length;
+  useEffect(() => {
+    if (!isConnected) return;
+    let stale = false;
+    fetch(`${getOrchestratorUrl()}/api/reviews?limit=50`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (stale) return;
+        const list: SavedSummaryApi[] = data.reviews || [];
+        setSavedReviews(
+          list.map((r) => ({
+            reviewId: r.review_id,
+            source: r.source,
+            completedAt: r.completed_at * 1000,
+            critical: r.critical,
+            warning: r.warning,
+            info: r.info,
+            agentErrors: r.agent_errors,
+            durationSeconds: r.duration_seconds,
+            status: r.status,
+            saved: true,
+          }))
+        );
+      })
+      .catch(() => {
+        /* older orchestrator without history: keep session-only list */
+      });
+    return () => {
+      stale = true;
+    };
+  }, [isConnected, finishedCount]);
+
+  /** Load a saved review so the Findings and Repairs views show it. */
+  const openReview = useCallback(async (reviewId: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`${getOrchestratorUrl()}/api/reviews/${encodeURIComponent(reviewId)}`);
+      if (!res.ok) return false;
+      const record = (await res.json()) as SavedReview;
+      setOpened({ record, at: Date.now() });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   /* ─── Derived: Current Review Session ─── */
-  const currentReview = useMemo((): ReviewSession | null => {
+  const liveReview = useMemo((): ReviewSession | null => {
     const reviewStarted = events.find((e) => e.type === "review_started");
     if (!reviewStarted) return null;
 
     const reviewId = reviewStarted.payload.review_id;
     const allStarts = events.filter((e) => e.type === "review_started" && e.payload.review_id === reviewId);
     const allCompletions = events.filter((e) => e.type === "review_completed" && e.payload.review_id === reviewId);
+    const cancelEvent = events.find((e) => e.type === "review_cancelled" && e.payload.review_id === reviewId);
+    const cancelled = Boolean(cancelEvent);
 
     // It's active if we have more starts than completions (a batch is currently running)
-    const isActive = allStarts.length > allCompletions.length;
+    const isActive = !cancelled && allStarts.length > allCompletions.length;
 
     const totalFindings = allCompletions.reduce(
       (sum, e) => sum + (e.payload.total_findings || 0),
@@ -251,31 +344,42 @@ export function usePulseSocket() {
       reviewId,
       source: reviewStarted.payload.source,
       startedAt: allStarts[allStarts.length - 1].timestamp, // oldest start event
-      completedAt: allCompletions.length > 0 ? allCompletions[0].timestamp : undefined, // newest completion
+      completedAt: cancelEvent?.timestamp ?? (allCompletions.length > 0 ? allCompletions[0].timestamp : undefined), // newest completion
       totalFindings,
       results: allCompletions.flatMap((e) => e.payload.results || []),
       isActive,
+      cancelled,
+      saved: false,
     };
   }, [events]);
 
+  // A saved review stays open until a newer review starts
+  const showingSaved = opened !== null && opened.at > (liveReview?.startedAt ?? 0);
+
+  const currentReview = useMemo((): ReviewSession | null => {
+    if (!showingSaved || !opened) return liveReview;
+    const r = opened.record;
+    return {
+      reviewId: r.review_id,
+      source: r.source,
+      startedAt: r.started_at * 1000,
+      completedAt: r.completed_at * 1000,
+      totalFindings: r.results.reduce((n, a) => n + (a.findings?.length || 0), 0),
+      results: r.results,
+      isActive: false,
+      cancelled: r.status === "cancelled",
+      saved: true,
+    };
+  }, [showingSaved, opened, liveReview]);
+
   /* ─── Derived: Current Review ID ─── */
-  const currentReviewId = useMemo((): string => {
-    const reviewStarted = events.find((e) => e.type === "review_started");
-    return reviewStarted?.payload.review_id || "";
-  }, [events]);
+  const currentReviewId = currentReview?.reviewId || "";
 
   /* ─── Derived: Latest Findings ─── */
-  const latestFindings = useMemo((): Finding[] => {
-    if (!currentReviewId) return [];
-
-    const matchingEvents = events.filter(
-      (e) => e.type === "review_completed" && e.payload.review_id === currentReviewId
-    );
-
-    return matchingEvents.flatMap((e) =>
-      (e.payload.results || []).flatMap((r: AgentResult) => r.findings || [])
-    );
-  }, [events, currentReviewId]);
+  const latestFindings = useMemo(
+    (): Finding[] => (currentReview?.results || []).flatMap((r) => r.findings || []),
+    [currentReview]
+  );
 
   /* ─── Derived: Aggregate Metrics ─── */
   const metrics = useMemo(() => {
@@ -369,18 +473,42 @@ export function usePulseSocket() {
   const latestRepairs = useMemo((): RepairResult[] => {
     if (!currentReviewId) return [];
 
-    const matchingEvents = events.filter(
-      (e) => e.type === "review_completed" && e.payload.review_id === currentReviewId
-    );
+    const base: RepairResult[] =
+      showingSaved && opened
+        ? opened.record.repair_results
+        : events
+            .filter((e) => e.type === "review_completed" && e.payload.review_id === currentReviewId)
+            .flatMap((e) => (e.payload.repair_results || []) as RepairResult[]);
 
-    return matchingEvents.flatMap((e) => (e.payload.repair_results || []) as RepairResult[]);
-  }, [events, currentReviewId]);
+    // Repairs requested later (POST /api/repair) replace or add by finding_index
+    const byIndex = new Map(base.map((r) => [r.finding_index, r]));
+    for (const e of [...events].reverse()) {
+      if (e.type === "repair_completed" && e.payload.review_id === currentReviewId && e.payload.repair) {
+        byIndex.set(e.payload.finding_index, e.payload.repair as RepairResult);
+      }
+    }
+    return [...byIndex.values()].sort((a, b) => a.finding_index - b.finding_index);
+  }, [events, currentReviewId, showingSaved, opened]);
+
+  /** Findings with a repair running right now (auto or on request). */
+  const repairsRunning = useMemo((): Set<number> => {
+    const running = new Set<number>();
+    for (const e of [...events].reverse()) {
+      const i = e.payload?.finding_index;
+      if (typeof i !== "number") continue;
+      if (e.type === "repair_started") running.add(i);
+      if (e.type === "repair_succeeded" || e.type === "repair_failed" || e.type === "repair_completed") running.delete(i);
+      if (e.type === "review_cancelled") running.clear();
+    }
+    return running;
+  }, [events]);
 
   /* ─── Derived: events of the current (latest) review only ─── */
   const currentEvents = useMemo((): PulseEvent[] => {
+    if (showingSaved) return [];
     const idx = events.findIndex((e) => e.type === "review_started");
     return idx === -1 ? [] : events.slice(0, idx + 1);
-  }, [events]);
+  }, [events, showingSaved]);
 
   const staticAnalysis = useMemo((): StaticAnalysisSummary | null => {
     const e = currentEvents.find((ev) => ev.type === "static_analysis_completed");
@@ -408,11 +536,11 @@ export function usePulseSocket() {
     return out;
   }, [currentReview]);
 
-  /* ─── Derived: reviews finished in this session (newest first) ─── */
+  /* ─── Derived: saved reviews plus any from this session not saved yet (newest first) ─── */
   const reviewHistory = useMemo((): ReviewSummary[] => {
-    return events
+    const session = events
       .filter((e) => e.type === "review_completed")
-      .map((e) => {
+      .map((e): ReviewSummary => {
         const results: AgentResult[] = e.payload.results || [];
         const all = results.flatMap((r) => r.findings || []);
         return {
@@ -424,9 +552,15 @@ export function usePulseSocket() {
           info: all.filter((f) => f.severity === "info").length,
           agentErrors: results.filter((r) => r.error).length,
           durationSeconds: Math.max(0, ...results.map((r) => r.duration_seconds || 0)),
+          status: "completed",
+          saved: false,
         };
       });
-  }, [events]);
+    const savedIds = new Set(savedReviews.map((r) => r.reviewId));
+    const seen = new Set<string>();
+    const unsaved = session.filter((r) => !savedIds.has(r.reviewId) && !seen.has(r.reviewId) && seen.add(r.reviewId));
+    return [...savedReviews, ...unsaved].sort((a, b) => b.completedAt - a.completedAt);
+  }, [events, savedReviews]);
 
   return {
     socket,
@@ -436,6 +570,8 @@ export function usePulseSocket() {
     suppressedCount,
     agentFindings,
     reviewHistory,
+    openReview,
+    repairsRunning,
     events,
     clearEvents,
     agentStates,
