@@ -207,6 +207,10 @@ def parse_diff(diff: str) -> ParsedDiff:
         elif line.startswith("-") and not line.startswith("---"):
             pass
         elif line.startswith(" ") or line == "":
+            # Context lines exist in the new file too: count them, otherwise the
+            # hunk's new-side range ends early and findings on the last added
+            # lines of an edited file fall outside it.
+            current_hunk.new_line_count += 1
             new_line_num += 1
 
     return parsed

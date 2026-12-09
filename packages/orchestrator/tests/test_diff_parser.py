@@ -49,6 +49,19 @@ def test_basename_resolves_to_diff_path():
     assert parsed.line_in_diff("a.py", 2)
 
 
+def test_hunk_range_includes_context_lines():
+    """Regression: leading context lines shifted the hunk range off the added lines."""
+    diff = (
+        "diff --git a/m.py b/m.py\n--- a/m.py\n+++ b/m.py\n"
+        "@@ -10,3 +10,10 @@\n"
+        " a\n b\n c\n"
+        "+d1\n+d2\n+d3\n+d4\n+d5\n+d6\n+d7\n"
+    )
+    parsed = parse_diff(diff)
+    assert parsed.added_lines["m.py"][-1] == (19, "d7")
+    assert parsed.line_in_diff("m.py", 19, tolerance=0)
+
+
 def _finding(file: str, line: int, evidence: str) -> Finding:
     return Finding(
         file=file, line=line, severity=Severity.CRITICAL,
