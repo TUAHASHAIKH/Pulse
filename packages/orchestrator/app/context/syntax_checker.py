@@ -92,6 +92,12 @@ def check_js_syntax(content: str, filename: str) -> list[SyntaxIssue]:
         return _check_delimiters(content, filename)
 
     suffix = ext if ext else ".js"
+    # Node 22's `--check` silently passes files it auto-detects as ES modules
+    # (e.g. a .js file using `export`), even when they don't parse. Checking
+    # them as .mjs forces a real ESM parse. Plain CommonJS stays .js so strict
+    # mode rules don't flag valid sloppy-mode scripts.
+    if suffix == ".js" and re.search(r"^\s*(?:import|export)\b", content, re.MULTILINE):
+        suffix = ".mjs"
     tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -110,12 +116,17 @@ def check_js_syntax(content: str, filename: str) -> list[SyntaxIssue]:
         )
         if proc.returncode != 0:
             stderr = proc.stderr or proc.stdout or ""
-            # Parse Node's output: e.g., tmp_path:12\n  code\nSyntaxError: Unexpected token
-            match = re.search(r":(\d+)\r?\n([^\n]+)?\r?\n.*?(SyntaxError:[^\n]+)", stderr)
-            if match:
-                line = int(match.group(1))
-                snippet = (match.group(2) or "").strip()
-                msg = match.group(3).strip()
+            # Node's output: "<tmp_path>:12\n<code line>\n<caret>\n\nSyntaxError: ..."
+            # (the code/caret lines are blank for "Unexpected end of input")
+            loc = re.search(re.escape(os.path.basename(tmp_path)) + r":(\d+)", stderr)
+            err = re.search(r"^(SyntaxError:[^\r\n]+)", stderr, re.MULTILINE)
+            if loc and err:
+                line = int(loc.group(1))
+                after_loc = stderr[loc.end():].lstrip("\r\n").splitlines()
+                snippet = after_loc[0].strip() if after_loc else ""
+                if snippet.startswith("SyntaxError"):
+                    snippet = ""
+                msg = err.group(1).strip()
                 issues.append(
                     SyntaxIssue(
                         file=filename,
