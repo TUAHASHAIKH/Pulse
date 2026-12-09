@@ -23,6 +23,10 @@ export interface Finding {
   source?: string;
   /** e.g. "bandit:B608" when a static tool raised or confirmed it */
   rule_id?: string | null;
+  /** other agents that reported the same issue (their copies were removed) */
+  also_reported_by?: string[];
+  /** shared by different findings on the same lines; fixed with one patch */
+  related_group?: string | null;
 }
 
 /** A finding together with the agent that reported it. */

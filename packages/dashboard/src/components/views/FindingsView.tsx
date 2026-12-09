@@ -159,6 +159,8 @@ export function FindingsView({
               repairing={repairsRunning.has(finding.index)}
               canRepair={!currentReview.isActive && !currentReview.cancelled}
               onOpenRepair={() => onOpenRepair(finding.index)}
+              related={finding.related_group ? agentFindings.filter((f) => f.related_group === finding.related_group && f.index !== finding.index) : []}
+              onSelect={setSelected}
             />
           )}
         </div>
@@ -176,6 +178,8 @@ function FindingDetail({
   repairing,
   canRepair,
   onOpenRepair,
+  related,
+  onSelect,
 }: {
   finding: AgentFinding;
   reviewId: string;
@@ -183,6 +187,8 @@ function FindingDetail({
   repairing: boolean;
   canRepair: boolean;
   onOpenRepair: () => void;
+  related: AgentFinding[];
+  onSelect: (index: number) => void;
 }) {
   const hasRepair = repairStatus !== undefined;
   const repairFailed = repairStatus === "failed";
@@ -259,6 +265,11 @@ function FindingDetail({
         <span className={ui.pill}>{agentLabel(finding.agent)} · {finding.category}</span>
         {finding.confidence != null && <span className={ui.pill}>Confidence {Math.round(finding.confidence * 100)}%</span>}
         <span className={ui.pill}>{source}</span>
+        {(finding.also_reported_by?.length ?? 0) > 0 && (
+          <span className={ui.pill} title="These agents reported the same issue; their copies were removed as duplicates">
+            Also found by {finding.also_reported_by!.map(agentLabel).join(", ")}
+          </span>
+        )}
       </div>
 
       <div>
@@ -274,6 +285,19 @@ function FindingDetail({
             <div key={i} className={styles.flagged}>
               {l.replace(/^\+/, "")}
             </div>
+          ))}
+        </div>
+      )}
+
+      {related.length > 0 && (
+        <div className={styles.related}>
+          <div className={styles.blockLabel}>Also on these lines · fixed together in one patch</div>
+          {related.map((r) => (
+            <button key={r.index} type="button" className={styles.relatedItem} onClick={() => onSelect(r.index)}>
+              <span className={ui[`dot${r.severity}`]} aria-label={r.severity} />
+              <span>{r.title}</span>
+              <span className={styles.lineNo}>{agentLabel(r.agent)} · L{r.line}</span>
+            </button>
           ))}
         </div>
       )}
