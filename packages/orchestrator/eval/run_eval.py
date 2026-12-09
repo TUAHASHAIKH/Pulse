@@ -333,6 +333,10 @@ def main() -> None:
     parser.add_argument("--out", help="report path (default eval/results/<timestamp>.json)")
     parser.add_argument("--min-f1", type=float, help="exit 1 if overall F1 is below this")
     args = parser.parse_args()
+    # Windows consoles default to cp1252 and choke on arrows/dashes in output
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(asyncio.run(main_async(args)))
 
 

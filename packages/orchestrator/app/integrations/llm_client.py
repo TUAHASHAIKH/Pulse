@@ -45,11 +45,11 @@ DEFAULT_MAX_TOKENS = 8192
 DEFAULT_MODELS = {
     "anthropic": "claude-sonnet-5-5",
     "openai": "gpt-4o",
-    "groq": "llama-3.3-70b-versatile",
+    "groq": "openai/gpt-oss-120b",   # Groq retired its Llama 3.x chat models
 }
 
-# Groq free tier sometimes rejects the large model — fall back to this one.
-GROQ_FALLBACK_MODEL = "llama-3.1-8b-instant"
+# Smaller model to fall back to if the account cannot use the default one.
+GROQ_FALLBACK_MODEL = "openai/gpt-oss-20b"
 
 # Tool used to force structured output from Anthropic models.
 _RESULT_TOOL_NAME = "submit_result"
