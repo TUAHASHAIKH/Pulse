@@ -2,19 +2,27 @@
 Pulse Orchestrator — LLM Client
 
 Provider-agnostic wrapper for LLM API calls.
-Supports Anthropic (Claude) and OpenAI (GPT).
+Supports Anthropic (Claude), OpenAI (GPT) and Groq (OpenAI-compatible API).
 
 Key design decisions:
-  - Forces structured JSON output from every call
-  - Handles retries on transient errors (rate limits, timeouts)
+  - Structured output from every call:
+      * Anthropic → a forced tool call, so the reply arrives as a parsed object
+        instead of free text that might contain prose or code fences
+      * OpenAI / Groq → response_format={"type": "json_object"}
+  - Truncated replies (hit max_tokens) are flagged on the response, so callers
+    can report an error instead of silently treating it as "no findings"
+  - Retries on transient errors (rate limits, timeouts) with exponential backoff
   - Logs token usage for cost tracking
-  - Provider is chosen at config time, not call time
+  - Provider is chosen at config time; the model can be overridden per call,
+    per project (LLM_MODEL / "llm_model" in .pulse/config.json) or falls back
+    to DEFAULT_MODELS
 
 Usage:
     from app.integrations.llm_client import llm_client
     result = await llm_client.call("You are a security expert...", "Review this diff...")
 """
 
+import asyncio
 import json
 import time
 from typing import Any, Optional, cast
@@ -28,6 +36,32 @@ logger = setup_logger("pulse.llm")
 # Maximum retries on transient errors
 MAX_RETRIES = 3
 
+# Default output budget. 4096 was too small for diffs with many findings:
+# the JSON got cut off mid-object, failed to parse, and the agent reported
+# zero issues.
+DEFAULT_MAX_TOKENS = 8192
+
+# Defaults per provider — override with LLM_MODEL or "llm_model" in config.
+DEFAULT_MODELS = {
+    "anthropic": "claude-sonnet-5-5",
+    "openai": "gpt-4o",
+    "groq": "llama-3.3-70b-versatile",
+}
+
+# Groq free tier sometimes rejects the large model — fall back to this one.
+GROQ_FALLBACK_MODEL = "llama-3.1-8b-instant"
+
+# Tool used to force structured output from Anthropic models.
+_RESULT_TOOL_NAME = "submit_result"
+_RESULT_TOOL = {
+    "name": _RESULT_TOOL_NAME,
+    "description": (
+        "Submit your complete answer. The input must be a JSON object that "
+        "follows exactly the response format described in the system prompt."
+    ),
+    "input_schema": {"type": "object", "additionalProperties": True},
+}
+
 
 class LLMResponse:
     """Parsed response from an LLM call."""
@@ -39,20 +73,23 @@ class LLMResponse:
         token_usage: TokenUsage,
         model: str,
         duration_seconds: float,
+        truncated: bool = False,
     ):
         self.content = content
         self.parsed_json = parsed_json
         self.token_usage = token_usage
         self.model = model
         self.duration_seconds = duration_seconds
+        # True when the model stopped because it hit max_tokens
+        self.truncated = truncated
 
 
 class LLMClient:
     """
     Provider-agnostic LLM client.
 
-    Reads LLM_PROVIDER and LLM_API_KEY from config.
-    Supports 'anthropic' and 'openai'.
+    Reads LLM_PROVIDER, LLM_API_KEY and (optionally) LLM_MODEL from config.
+    Supports 'anthropic', 'openai' and 'groq'.
     """
 
     def __init__(self):
@@ -103,26 +140,31 @@ class LLMClient:
                 )
         return self._groq_client
 
+    def resolve_model(self, provider: str, model: Optional[str]) -> str:
+        """Per-call override → configured LLM_MODEL → provider default."""
+        return model or settings.llm_model or DEFAULT_MODELS.get(provider, "")
+
     async def call(
         self,
         system_prompt: str,
         user_message: str,
         model: Optional[str] = None,
         temperature: float = 0.0,
-        max_tokens: int = 4096,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
     ) -> LLMResponse:
         """
-        Send a prompt to the configured LLM and get a response.
+        Send a prompt to the configured LLM and get a structured response.
 
         Args:
             system_prompt: The system/role prompt (e.g., "You are a security expert...")
             user_message: The user message (e.g., the diff to review)
-            model: Override the default model (optional)
+            model: Override the configured model (optional)
             temperature: 0.0 for deterministic, higher for creative
             max_tokens: Maximum output tokens
 
         Returns:
-            LLMResponse with content, parsed JSON, token usage, and timing
+            LLMResponse with content, parsed JSON, token usage, timing and
+            a `truncated` flag
         """
         if not settings.llm_api_key:
             raise RuntimeError(
@@ -131,6 +173,7 @@ class LLMClient:
             )
 
         provider = settings.llm_provider.lower()
+        model = self.resolve_model(provider, model)
 
         for attempt in range(1, MAX_RETRIES + 1):
             try:
@@ -155,70 +198,82 @@ class LLMClient:
                 error_str = str(e).lower()
                 is_transient = any(
                     keyword in error_str
-                    for keyword in ["rate_limit", "timeout", "overloaded", "529", "503"]
+                    for keyword in ["rate_limit", "rate limit", "timeout", "overloaded", "529", "503"]
                 )
 
                 if is_transient and attempt < MAX_RETRIES:
-                    wait_time = 2 ** attempt  # exponential backoff: 2s, 4s, 8s
+                    wait_time = 2 ** attempt  # exponential backoff: 2s, 4s
                     logger.warning(
                         f"LLM call failed (attempt {attempt}/{MAX_RETRIES}): {e}. "
                         f"Retrying in {wait_time}s..."
                     )
-                    import asyncio
                     await asyncio.sleep(wait_time)
                 else:
                     logger.error(f"LLM call failed after {attempt} attempt(s): {e}")
                     raise
-        
-        raise RuntimeError(f"LLM call failed to execute. Check MAX_RETRIES.")
+
+        raise RuntimeError("LLM call failed to execute. Check MAX_RETRIES.")
 
     async def _call_anthropic(
         self,
         system_prompt: str,
         user_message: str,
-        model: Optional[str],
+        model: str,
         temperature: float,
         max_tokens: int,
     ) -> LLMResponse:
-        """Call Anthropic's Claude API."""
+        """Call Anthropic's Claude API, forcing a structured tool call."""
         client = self._get_anthropic_client()
-        model = model or "claude-sonnet-5"
 
         start = time.time()
         logger.info(f"Calling Anthropic ({model})...")
 
-        # Instruct JSON output in the system prompt
-        json_system = (
-            system_prompt + "\n\n"
-            "IMPORTANT: You MUST respond with ONLY valid JSON. "
-            "No markdown, no explanation outside the JSON. "
-            "Your entire response must be parseable by json.loads()."
-        )
-
         kwargs: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
-            "system": json_system,
+            "system": (
+                system_prompt + "\n\n"
+                f"Return your answer by calling the `{_RESULT_TOOL_NAME}` tool "
+                "with the JSON object described above."
+            ),
             "messages": [{"role": "user", "content": user_message}],
+            "tools": [_RESULT_TOOL],
+            "tool_choice": {"type": "tool", "name": _RESULT_TOOL_NAME},
         }
+        # Newer models reject an explicit temperature; older ones accept it.
         if "sonnet-5" not in model.lower() and "claude-5" not in model.lower():
             kwargs["temperature"] = temperature
 
         try:
             response = cast(Any, await client.messages.create(**kwargs))
         except Exception as e:
-            if "temperature" in str(e).lower() and "deprecated" in str(e).lower() and "temperature" in kwargs:
-                logger.warning(f"Model {model} deprecates temperature, retrying without temperature...")
+            msg = str(e).lower()
+            if "temperature" in msg and "temperature" in kwargs:
+                logger.warning(f"Model {model} rejected temperature, retrying without it...")
                 kwargs.pop("temperature", None)
                 response = cast(Any, await client.messages.create(**kwargs))
             else:
                 raise
 
         duration = time.time() - start
-        content = "".join(getattr(block, "text", "") for block in response.content if getattr(block, "type", "") == "text")
 
-        # Parse JSON from response
-        parsed = self._try_parse_json(content)
+        parsed: Optional[dict | list] = None
+        text_parts: list[str] = []
+        for block in response.content:
+            block_type = getattr(block, "type", "")
+            if block_type == "tool_use" and getattr(block, "name", "") == _RESULT_TOOL_NAME:
+                block_input = getattr(block, "input", None)
+                if isinstance(block_input, (dict, list)):
+                    parsed = block_input
+            elif block_type == "text":
+                text_parts.append(getattr(block, "text", ""))
+
+        content = json.dumps(parsed) if parsed is not None else "".join(text_parts)
+        if parsed is None:
+            # Model answered in text despite the forced tool — try to parse it.
+            parsed = self._try_parse_json(content)
+
+        truncated = getattr(response, "stop_reason", None) == "max_tokens"
 
         token_usage = TokenUsage(
             input_tokens=response.usage.input_tokens,
@@ -229,6 +284,7 @@ class LLMClient:
         logger.info(
             f"Anthropic response: {token_usage.input_tokens} in / "
             f"{token_usage.output_tokens} out / {duration:.1f}s"
+            + (" / TRUNCATED" if truncated else "")
         )
 
         return LLMResponse(
@@ -237,23 +293,21 @@ class LLMClient:
             token_usage=token_usage,
             model=model,
             duration_seconds=duration,
+            truncated=truncated,
         )
 
-    async def _call_openai(
+    async def _openai_compatible_call(
         self,
+        client: Any,
+        provider_label: str,
         system_prompt: str,
         user_message: str,
-        model: Optional[str],
+        model: str,
         temperature: float,
         max_tokens: int,
-    ) -> LLMResponse:
-        """Call OpenAI's GPT API."""
-        client = self._get_openai_client()
-        model = model or "gpt-4o"
-
+    ) -> tuple[Any, float]:
         start = time.time()
-        logger.info(f"Calling OpenAI ({model})...")
-
+        logger.info(f"Calling {provider_label} ({model})...")
         response = await client.chat.completions.create(
             model=model,
             temperature=temperature,
@@ -264,11 +318,15 @@ class LLMClient:
                 {"role": "user", "content": user_message},
             ],
         )
+        return response, time.time() - start
 
-        duration = time.time() - start
-        content = response.choices[0].message.content or ""
-
+    def _build_openai_response(
+        self, response: Any, provider_label: str, model: str, duration: float
+    ) -> LLMResponse:
+        choice = response.choices[0]
+        content = choice.message.content or ""
         parsed = self._try_parse_json(content)
+        truncated = getattr(choice, "finish_reason", None) == "length"
 
         token_usage = TokenUsage(
             input_tokens=response.usage.prompt_tokens if response.usage else 0,
@@ -277,8 +335,9 @@ class LLMClient:
         )
 
         logger.info(
-            f"OpenAI response: {token_usage.input_tokens} in / "
+            f"{provider_label} response: {token_usage.input_tokens} in / "
             f"{token_usage.output_tokens} out / {duration:.1f}s"
+            + (" / TRUNCATED" if truncated else "")
         )
 
         return LLMResponse(
@@ -287,101 +346,85 @@ class LLMClient:
             token_usage=token_usage,
             model=model,
             duration_seconds=duration,
+            truncated=truncated,
         )
+
+    async def _call_openai(
+        self,
+        system_prompt: str,
+        user_message: str,
+        model: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> LLMResponse:
+        """Call OpenAI's chat completions API in JSON mode."""
+        client = self._get_openai_client()
+        response, duration = await self._openai_compatible_call(
+            client, "OpenAI", system_prompt, user_message, model, temperature, max_tokens
+        )
+        return self._build_openai_response(response, "OpenAI", model, duration)
 
     async def _call_groq(
         self,
         system_prompt: str,
         user_message: str,
-        model: Optional[str],
+        model: str,
         temperature: float,
         max_tokens: int,
     ) -> LLMResponse:
-        """Call Groq's API (using OpenAI's SDK interface)."""
+        """Call Groq's API (OpenAI-compatible) in JSON mode."""
         client = self._get_groq_client()
-        model = model or "llama-3.1-70b-versatile"
-
-        start = time.time()
-        logger.info(f"Calling Groq ({model})...")
-
         try:
-            response = await client.chat.completions.create(
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ],
+            response, duration = await self._openai_compatible_call(
+                client, "Groq", system_prompt, user_message, model, temperature, max_tokens
             )
         except Exception as e:
-            if "model_not_found" in str(e) or "does not exist" in str(e):
-                fallback_model = "llama-3.1-8b-instant"
+            if ("model_not_found" in str(e) or "does not exist" in str(e) or "decommissioned" in str(e)) \
+                    and model != GROQ_FALLBACK_MODEL:
                 logger.warning(
-                    f"Groq rejected model '{model}' (likely due to free tier restrictions). "
-                    f"Falling back to '{fallback_model}'..."
+                    f"Groq rejected model '{model}' ({e}). "
+                    f"Falling back to '{GROQ_FALLBACK_MODEL}'..."
                 )
-                model = fallback_model
-                response = await client.chat.completions.create(
-                    model=model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    response_format={"type": "json_object"},
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_message},
-                    ],
+                model = GROQ_FALLBACK_MODEL
+                response, duration = await self._openai_compatible_call(
+                    client, "Groq", system_prompt, user_message, model, temperature, max_tokens
                 )
             else:
                 raise
-
-        duration = time.time() - start
-        content = response.choices[0].message.content or ""
-
-        parsed = self._try_parse_json(content)
-
-        token_usage = TokenUsage(
-            input_tokens=response.usage.prompt_tokens if response.usage else 0,
-            output_tokens=response.usage.completion_tokens if response.usage else 0,
-            model=model,
-        )
-
-        logger.info(
-            f"Groq response: {token_usage.input_tokens} in / "
-            f"{token_usage.output_tokens} out / {duration:.1f}s"
-        )
-
-        return LLMResponse(
-            content=content,
-            parsed_json=parsed,
-            token_usage=token_usage,
-            model=model,
-            duration_seconds=duration,
-        )
+        return self._build_openai_response(response, "Groq", model, duration)
 
     def _try_parse_json(self, content: str) -> Optional[dict | list]:
         """
-        Attempt to parse JSON from the LLM response.
+        Attempt to parse JSON from a text LLM response.
 
         Handles common issues:
           - Response wrapped in ```json ... ``` markdown blocks
-          - Leading/trailing whitespace
+          - Prose before/after the JSON object
         """
         text = content.strip()
+        if not text:
+            return None
 
         # Strip markdown code fences if present
         if text.startswith("```"):
-            lines = text.split("\n")
-            # Remove first line (```json) and last line (```)
-            lines = [l for l in lines if not l.strip().startswith("```")]
+            lines = [l for l in text.split("\n") if not l.strip().startswith("```")]
             text = "\n".join(lines).strip()
 
         try:
             return json.loads(text)
         except json.JSONDecodeError:
-            logger.warning(f"Failed to parse LLM response as JSON. Raw: {text[:200]}...")
-            return None
+            pass
+
+        # Fall back to the outermost {...} span (model added prose around it)
+        first, last = text.find("{"), text.rfind("}")
+        if 0 <= first < last:
+            try:
+                return json.loads(text[first:last + 1])
+            except json.JSONDecodeError:
+                pass
+
+        logger.warning(f"Failed to parse LLM response as JSON. Raw: {text[:200]}...")
+        return None
 
 
 # ─── Singleton ───

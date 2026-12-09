@@ -77,6 +77,7 @@ def _merge_pulse_config_into_env(pulse_config: dict) -> None:
     KEY_MAP = {
         "llm_api_key": "LLM_API_KEY",
         "llm_provider": "LLM_PROVIDER",
+        "llm_model": "LLM_MODEL",
         "github_token": "GITHUB_TOKEN",
         "github_webhook_secret": "GITHUB_WEBHOOK_SECRET",
         "github_app_id": "GITHUB_APP_ID",
@@ -136,6 +137,10 @@ class Settings(BaseSettings):
     llm_provider: str = Field(
         default="anthropic",
         description="LLM provider to use: 'anthropic', 'openai', or 'groq'"
+    )
+    llm_model: str = Field(
+        default="",
+        description="Model override (empty = provider default in llm_client.DEFAULT_MODELS)"
     )
 
     # ─── Server ───

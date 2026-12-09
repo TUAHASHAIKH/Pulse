@@ -149,6 +149,35 @@ class BaseReviewer:
                 model=model,
             )
 
+            # An unusable reply used to become "no findings" — a silent false
+            # negative. Retry once, then report it as an agent error.
+            if response.parsed_json is None or response.truncated:
+                reason = (
+                    "reply was cut off at the output token limit"
+                    if response.truncated else "reply was not valid JSON"
+                )
+                logger.warning(f"{self.agent_name}: {reason} — retrying once")
+                retry_note = (
+                    "\n\nNOTE: Your previous answer was unusable ("
+                    + reason
+                    + "). Respond with valid JSON only. If there are many issues, "
+                    "report only the most severe ones and keep explanations short."
+                )
+                response = await llm_client.call(
+                    system_prompt=system_prompt,
+                    user_message=user_message + retry_note,
+                    model=model,
+                )
+                if response.parsed_json is None:
+                    raise RuntimeError(
+                        f"LLM {reason} twice — no findings could be read "
+                        "(this is not the same as a clean result)"
+                    )
+                if response.truncated:
+                    logger.warning(
+                        f"{self.agent_name}: reply still truncated but parseable — using it"
+                    )
+
             findings, summary = self._parse_findings(response.parsed_json)
             findings = apply_post_parse_filters(findings, self.agent_name)
             summary = self._build_summary(findings, summary)

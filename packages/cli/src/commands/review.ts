@@ -112,6 +112,7 @@ export async function reviewCommand(options: {
         };
         results?: Array<{
           agent_name: string;
+          error?: string | null;
           findings: Array<{
             severity: string;
             title: string;
@@ -149,8 +150,11 @@ export async function reviewCommand(options: {
       const auditFindings = results.map(r => ({
         label: r.agent_name.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
         count: r.findings.length,
-        icon: r.findings.length === 0 ? "✅" : "🟡",
+        icon: r.error ? "⚠️" : r.findings.length === 0 ? "✅" : "🟡",
       }));
+      for (const r of results) {
+        if (r.error) printWarning(`${r.agent_name} agent did not complete: ${r.error}`);
+      }
       let auditTotal = 0;
       let auditSev = { critical: 0, warning: 0, info: 0 };
       for (const r of results) {
@@ -263,6 +267,7 @@ export async function reviewCommand(options: {
       message?: string;
       results?: Array<{
         agent_name: string;
+        error?: string | null;
         findings: Array<{
           severity: string;
           title: string;
@@ -291,8 +296,11 @@ export async function reviewCommand(options: {
     const diffFindings = results.map(r => ({
       label: r.agent_name.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
       count: r.findings.length,
-      icon: r.findings.length === 0 ? "✅" : "🟡",
+      icon: r.error ? "⚠️" : r.findings.length === 0 ? "✅" : "🟡",
     }));
+    for (const r of results) {
+      if (r.error) printWarning(`${r.agent_name} agent did not complete: ${r.error}`);
+    }
     let diffTotal = 0;
     let diffSev = { critical: 0, warning: 0, info: 0 };
     for (const r of results) {
@@ -442,6 +450,7 @@ async function handlePushReview(
       message?: string;
       results?: Array<{
         agent_name: string;
+        error?: string | null;
         findings: Array<{
           severity: string;
           title: string;
@@ -480,8 +489,11 @@ async function handlePushReview(
     const pushFindings = results.map(r => ({
       label: r.agent_name.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
       count: r.findings.length,
-      icon: r.findings.length === 0 ? "✅" : "🟡",
+      icon: r.error ? "⚠️" : r.findings.length === 0 ? "✅" : "🟡",
     }));
+    for (const r of results) {
+      if (r.error) printWarning(`${r.agent_name} agent did not complete: ${r.error}`);
+    }
 
     printReviewSummary(
       pushFindings,
