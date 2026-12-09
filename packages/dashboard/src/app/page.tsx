@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { Sidebar, type ViewId } from "../components/shell/Sidebar";
 import { LiveRunView } from "../components/views/LiveRunView";
-import { FindingsPanel } from "../components/Findings/FindingsPanel";
+import { FindingsView } from "../components/views/FindingsView";
 import { RepairPanel } from "../components/RepairPanel/RepairPanel";
 import { SettingsPanel } from "../components/Settings/SettingsPanel";
 import { MetricsPanel } from "../components/Metrics/MetricsPanel";
@@ -13,6 +13,7 @@ import styles from "./page.module.css";
 
 export default function Dashboard() {
   const [view, setView] = useState<ViewId>("overview");
+  const [repairFocus, setRepairFocus] = useState<number | null>(null);
   const pulse = usePulseSocket();
 
   const runReview = useCallback(async () => {
@@ -47,7 +48,15 @@ export default function Dashboard() {
         {view === "live" && (
           <LiveRunView pulse={pulse} onRunReview={runReview} onFullAudit={runFullAudit} onOpenFindings={() => setView("findings")} />
         )}
-        {view === "findings" && <FindingsPanel findings={pulse.latestFindings} reviewId={pulse.currentReviewId} />}
+        {view === "findings" && (
+          <FindingsView
+            pulse={pulse}
+            onOpenRepair={(index) => {
+              setRepairFocus(index);
+              setView("repairs");
+            }}
+          />
+        )}
         {view === "repairs" && (
           <RepairPanel repairs={pulse.latestRepairs} reviewId={pulse.currentReviewId} reviewSource={pulse.currentReview?.source || "cli"} />
         )}
