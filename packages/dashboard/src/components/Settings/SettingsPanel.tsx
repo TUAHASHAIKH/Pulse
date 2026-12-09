@@ -25,7 +25,7 @@ const DEFAULTS: Settings = {
   block_push: true,
   min_confidence_threshold: 0.6,
   repair_min_confidence: 0.7,
-  max_findings_per_agent: 5,
+  max_findings_per_agent: 10,
   strict_evidence_validation: true,
 };
 
@@ -376,17 +376,17 @@ export function SettingsPanel() {
         <div className={styles.numberRow}>
           <div className={styles.numberInfo}>
             <span className={styles.numberLabel}>Max findings per agent</span>
-            <span className={styles.numberHint}>Caps findings to reduce noise (1–10)</span>
+            <span className={styles.numberHint}>Caps non-critical findings to reduce noise (1–25). Critical findings are always shown.</span>
           </div>
           <input
             type="number"
             min="1"
-            max="10"
+            max="25"
             value={settings.max_findings_per_agent}
             onChange={(e) =>
               setSettings({
                 ...settings,
-                max_findings_per_agent: parseInt(e.target.value) || 5,
+                max_findings_per_agent: parseInt(e.target.value) || 10,
               })
             }
             className={styles.numberInput}
