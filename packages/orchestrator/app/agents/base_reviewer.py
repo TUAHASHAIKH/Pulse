@@ -4,11 +4,13 @@ Shared reviewer agent logic for security, performance, and code quality agents.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Optional
 
 from app.integrations.llm_client import llm_client
 from app.models.agent_models import AgentResult, Finding, Severity
+from app.settings_store import get_setting
 from app.utils.logger import setup_logger
 from app.utils.prompts import get_prompt_path
 from app.validation.finding_filters import apply_post_parse_filters
@@ -143,11 +145,24 @@ class BaseReviewer:
             system_prompt = self._load_system_prompt()
             user_message = self._build_user_message(diff, changed_files, file_context)
 
-            response = await llm_client.call(
-                system_prompt=system_prompt,
-                user_message=user_message,
-                model=model,
-            )
+            timeout = float(get_setting("agent_timeout_seconds", 120))
+            deadline = time.monotonic() + timeout
+
+            async def call_llm(message: str):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError()
+                return await asyncio.wait_for(
+                    llm_client.call(system_prompt=system_prompt, user_message=message, model=model),
+                    timeout=remaining,
+                )
+
+            try:
+                response = await call_llm(user_message)
+            except asyncio.TimeoutError:
+                raise RuntimeError(
+                    f"timed out after {timeout:.0f}s (setting: agent_timeout_seconds)"
+                ) from None
 
             # An unusable reply used to become "no findings" — a silent false
             # negative. Retry once, then report it as an agent error.
@@ -163,11 +178,12 @@ class BaseReviewer:
                     + "). Respond with valid JSON only. If there are many issues, "
                     "report only the most severe ones and keep explanations short."
                 )
-                response = await llm_client.call(
-                    system_prompt=system_prompt,
-                    user_message=user_message + retry_note,
-                    model=model,
-                )
+                try:
+                    response = await call_llm(user_message + retry_note)
+                except asyncio.TimeoutError:
+                    raise RuntimeError(
+                        f"timed out after {timeout:.0f}s while retrying an unusable reply"
+                    ) from None
                 if response.parsed_json is None:
                     raise RuntimeError(
                         f"LLM {reason} twice — no findings could be read "

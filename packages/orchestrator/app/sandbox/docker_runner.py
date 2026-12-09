@@ -59,6 +59,7 @@ class DockerRunner:
     def __init__(self):
         self._client = None
         self._image_built = False
+        self._image_lock: Optional[asyncio.Lock] = None  # repairs can run concurrently
 
     def _get_client(self):
         """Lazy-init the Docker client."""
@@ -80,10 +81,17 @@ class DockerRunner:
         return self._client
 
     async def ensure_image(self) -> None:
-        """Build the sandbox Docker image if it doesn't exist."""
+        """Build the sandbox Docker image if it doesn't exist (once, even with parallel repairs)."""
         if self._image_built:
             return
+        if self._image_lock is None:
+            self._image_lock = asyncio.Lock()
+        async with self._image_lock:
+            if self._image_built:
+                return
+            await self._ensure_image_locked()
 
+    async def _ensure_image_locked(self) -> None:
         client = self._get_client()
 
         # Check if image already exists

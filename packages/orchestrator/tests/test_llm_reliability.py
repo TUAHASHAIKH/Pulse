@@ -150,3 +150,21 @@ def test_unusable_replies_are_not_cached(monkeypatch, tmp_path):
     monkeypatch.setattr(client, "_call_groq", fake_groq)
     asyncio.run(client.call("sys", "+x = 1\n"))
     assert not list(tmp_path.rglob("*.json"))
+
+
+def test_agent_timeout_reports_error_instead_of_hanging(monkeypatch):
+    from app.agents import base_reviewer
+
+    async def slow_call(**kwargs):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(llm_module.llm_client, "call", slow_call)
+    monkeypatch.setattr(
+        base_reviewer, "get_setting",
+        lambda k, d=None: 0.2 if k == "agent_timeout_seconds" else d,
+    )
+    import time
+    t0 = time.monotonic()
+    result = asyncio.run(BaseReviewer("security", "security").run(DIFF, ["app.py"]))
+    assert time.monotonic() - t0 < 2
+    assert result.error and "timed out" in result.error

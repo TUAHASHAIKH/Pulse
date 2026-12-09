@@ -169,7 +169,6 @@ async def repair_node(state: ReviewState):
     changed_files = state.get("changed_files", [])
     project_root = state.get("project_root") or get_project_root()
 
-    repair_results = []
     finding_global_index = 0
     target_findings = []
     repair_min_confidence = get_setting("repair_min_confidence", 0.7)
@@ -194,16 +193,24 @@ async def repair_node(state: ReviewState):
         })
         return {"repair_results": []}
 
-    for finding, idx in target_findings:
-        logger.info(f"Attempting repair for finding: '{finding.title}' in {finding.file}")
-        repair_result = await run_repair(
-            finding=finding,
-            finding_index=idx,
-            diff=diff,
-            changed_files=changed_files,
-            project_path=project_root,
-        )
-        repair_results.append(repair_result)
+    # Each repair uses its own sandbox container, so they can run side by side.
+    concurrency = max(1, int(get_setting("repair_concurrency", 2)))
+    sem = asyncio.Semaphore(concurrency)
+
+    async def repair_one(finding, idx):
+        async with sem:
+            logger.info(f"Attempting repair for finding: '{finding.title}' in {finding.file}")
+            return await run_repair(
+                finding=finding,
+                finding_index=idx,
+                diff=diff,
+                changed_files=changed_files,
+                project_path=project_root,
+            )
+
+    repair_results = list(await asyncio.gather(
+        *(repair_one(finding, idx) for finding, idx in target_findings)
+    ))
 
     duration = time.time() - start_time
     await emit_event("agent_completed", {
