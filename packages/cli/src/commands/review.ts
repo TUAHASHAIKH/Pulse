@@ -127,6 +127,10 @@ export async function reviewCommand(options: {
         auditSpinner.fail(`Audit failed: ${data.message}`);
         process.exit(1);
       }
+      if (data.status === "cancelled") {
+        auditSpinner.warn("Audit cancelled from the dashboard.");
+        process.exit(0);
+      }
 
       const stats = data.scan_stats;
       if (stats) {
@@ -281,6 +285,10 @@ export async function reviewCommand(options: {
     if (data.status === "error") {
       reviewSpinner.fail(`Review failed: ${data.message}`);
       process.exit(1);
+    }
+    if (data.status === "cancelled") {
+      reviewSpinner.warn("Review cancelled from the dashboard.");
+      process.exit(0);
     }
 
     reviewSpinner.succeed(`Review complete (ID: ${data.review_id})`);
@@ -466,6 +474,11 @@ async function handlePushReview(
 
     if (data.status === "error") {
       reviewSpinner.fail(`Review failed: ${data.message}`);
+      printWarning("Push will proceed without review.");
+      process.exit(0);
+    }
+    if (data.status === "cancelled") {
+      reviewSpinner.warn("Review cancelled from the dashboard.");
       printWarning("Push will proceed without review.");
       process.exit(0);
     }
