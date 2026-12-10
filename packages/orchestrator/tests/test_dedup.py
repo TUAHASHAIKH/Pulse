@@ -94,3 +94,28 @@ def test_file_deletion_replaces_the_rest_of_the_file():
         f("SQL injection", "sql-injection", SQL_EVIDENCE),
     ]))
     assert [x.title for x in out["code_quality"]] == ["Remove this file, it is unused"]
+
+
+def test_is_file_deletion_needs_the_file_itself_as_the_object():
+    from app.agents.dedup import _is_file_deletion
+
+    def g(title, fix=""):
+        return Finding(file="a.js", line=1, severity=Severity.WARNING, category="dead-code",
+                       title=title, explanation="", suggested_fix=fix, confidence=0.9)
+
+    deletes = [
+        g("Remove this file, it is unused"),
+        g("Stray placeholder file with debug log", "Delete the file."),
+        g("Unused page", "Remove the entire placeholder file"),
+        g("Leftover", "remove new.jsx entirely"),
+        g("Dead module", "This file should be removed"),
+    ]
+    keeps = [
+        g("Duplicate `const` declarations cause SyntaxError",
+          "Remove the duplicate requires and reuse the existing imports at the top of the file"),
+        g("Debug endpoint exposes process.env", "Remove the /api/debug route"),
+        g("Path traversal", "Remove the file path built from req.query"),
+        g("Blocking read", "Delete the file read and use fs.promises"),
+    ]
+    assert all(_is_file_deletion(x) for x in deletes)
+    assert not any(_is_file_deletion(x) for x in keeps)
