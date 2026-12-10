@@ -42,3 +42,13 @@ def test_criticals_do_not_use_up_the_per_agent_budget():
     stats = {}
     assert len(apply_post_parse_filters(findings, "security", stats)) == 25
     assert stats == {}
+
+
+def test_one_submit_call_per_file_is_merged():
+    from app.integrations.llm_client import merge_tool_calls
+    a = {"file": "frontend/App.jsx", "findings": [ONE], "summary": "front"}
+    b = {"file": "backend/index.js", "findings": [ONE, ONE], "summary": "back"}
+    merged = merge_tool_calls([a, b])
+    assert len(merged["findings"]) == 3 and "file" not in merged
+    assert merge_tool_calls([a]) is a
+    assert merge_tool_calls([{"patch": "x"}, {"patch": "y"}]) == {"patch": "x"}

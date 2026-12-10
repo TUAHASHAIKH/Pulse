@@ -50,6 +50,27 @@ DEFAULT_MAX_TOKENS = 8192
 _WRAPPER_KEYS = ("input", "parameters", "arguments", "result", "output", "response", "data")
 
 
+def merge_tool_calls(calls: list) -> dict | list:
+    """
+    The model was asked to call submit_result once, but sometimes calls it once
+    per file. Keeping only the last call lost every other file's findings, so
+    findings lists are concatenated; for any other shape the first call wins.
+    """
+    if len(calls) == 1:
+        return calls[0]
+    if all(isinstance(c, dict) and isinstance(c.get("findings"), list) for c in calls):
+        merged = dict(calls[0])
+        merged.pop("file", None)
+        merged["findings"] = [f for c in calls for f in c["findings"]]
+        summaries = [c.get("summary") for c in calls if c.get("summary")]
+        if summaries:
+            merged["summary"] = " ".join(summaries)
+        return merged
+    if all(isinstance(c, list) for c in calls):
+        return [f for c in calls for f in c]
+    return calls[0]
+
+
 def unwrap_reply(value):
     """
     Remove one or more wrapper layers around a structured reply. Only unwraps a
@@ -377,15 +398,18 @@ class LLMClient:
 
         parsed: Optional[dict | list] = None
         text_parts: list[str] = []
+        calls: list[dict | list] = []
         for block in response.content:
             block_type = getattr(block, "type", "")
             if block_type == "tool_use" and getattr(block, "name", "") == _RESULT_TOOL_NAME:
                 block_input = getattr(block, "input", None)
                 if isinstance(block_input, (dict, list)):
-                    parsed = unwrap_reply(block_input)
+                    calls.append(unwrap_reply(block_input))
             elif block_type == "text":
                 text_parts.append(getattr(block, "text", ""))
 
+        if calls:
+            parsed = merge_tool_calls(calls)
         content = json.dumps(parsed) if parsed is not None else "".join(text_parts)
         if parsed is None:
             # Model answered in text despite the forced tool — try to parse it.
