@@ -21,6 +21,20 @@ export function FindingsView({
   onOpenRepair: (findingIndex: number) => void;
 }) {
   const { agentFindings, currentReview, suppressedCount, latestRepairs, repairsRunning } = pulse;
+  // Findings the pipeline removed (low confidence, limits, wrong lines), so
+  // nothing disappears without a trace
+  const filteredByReason = useMemo(() => {
+    const by: Record<string, number> = {};
+    for (const r of currentReview?.results || []) {
+      for (const [reason, n] of Object.entries(r.filtered || {})) by[reason] = (by[reason] || 0) + n;
+    }
+    return by;
+  }, [currentReview?.results]);
+  const filteredTotal = Object.values(filteredByReason).reduce((a, b) => a + b, 0);
+  const filteredDetail = Object.entries(filteredByReason)
+    .sort((a, b) => b[1] - a[1])
+    .map(([reason, n]) => `${n} ${reason}`)
+    .join(", ");
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const [selected, setSelected] = useState<number | null>(null);
 
@@ -76,6 +90,11 @@ export function FindingsView({
             <span>{agentFindings.length} finding(s)</span>
             <span>{(currentReview.results || []).length} agent(s)</span>
             {totalSeconds > 0 && <span>{duration(totalSeconds)}</span>}
+            {filteredTotal > 0 && (
+              <span title={`Reported by the agents but removed by Pulse: ${filteredDetail}`}>
+                {filteredTotal} filtered out ({filteredDetail})
+              </span>
+            )}
           </>
         }
       />

@@ -94,6 +94,8 @@ export interface AgentResult {
   };
   duration_seconds: number;
   error?: string;
+  /** findings the agent reported that Pulse removed, by reason (low confidence, caps, ...) */
+  filtered?: Record<string, number>;
 }
 
 export interface RepairResult {

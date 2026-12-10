@@ -31,8 +31,8 @@ const DEFAULTS: Settings = {
   auto_review_push: false,
   block_push: true,
   min_confidence_threshold: 0.6,
-  max_findings_per_file: 3,
-  max_findings_per_agent: 10,
+  max_findings_per_file: 8,
+  max_findings_per_agent: 15,
   strict_evidence_validation: true,
   agent_timeout_seconds: 120,
   static_analysis: true,
@@ -150,7 +150,7 @@ export function SettingsView({ isConnected }: { isConnected: boolean }) {
               <input id="min_conf" className={styles.range} type="range" min={0} max={1} step={0.05} value={draft.min_confidence_threshold} onChange={(e) => set("min_confidence_threshold", parseFloat(e.target.value))} />
               <span className={styles.rangeValue}>{draft.min_confidence_threshold.toFixed(2)}</span>
             </Row>
-            <NumberRow id="per_file" label="Max findings per file" hint="Critical findings are always shown" min={1} max={20} value={draft.max_findings_per_file} onChange={(v) => set("max_findings_per_file", v)} />
+            <NumberRow id="per_file" label="Max findings per file" hint="Warnings and info per file; critical findings are always shown" min={1} max={20} value={draft.max_findings_per_file} onChange={(v) => set("max_findings_per_file", v)} />
             <NumberRow id="per_agent" label="Max findings per agent" min={1} max={25} value={draft.max_findings_per_agent} onChange={(v) => set("max_findings_per_agent", v)} />
             <NumberRow id="timeout" label="Agent timeout" hint="A slow agent reports an error instead of hanging the push" min={10} max={900} unit="seconds" value={draft.agent_timeout_seconds} onChange={(v) => set("agent_timeout_seconds", v)} />
             <Toggle label="Strict evidence check" hint="Drop findings whose quoted code isn't in the diff" checked={draft.strict_evidence_validation} onChange={(v) => set("strict_evidence_validation", v)} />
