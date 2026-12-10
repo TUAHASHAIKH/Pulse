@@ -195,7 +195,8 @@ class BaseReviewer:
                     )
 
             findings, summary = self._parse_findings(response.parsed_json)
-            findings = apply_post_parse_filters(findings, self.agent_name)
+            filtered: dict[str, int] = {}
+            findings = apply_post_parse_filters(findings, self.agent_name, filtered)
             summary = self._build_summary(findings, summary)
             duration = time.time() - start_time
 
@@ -205,6 +206,7 @@ class BaseReviewer:
                 summary=summary,
                 token_usage=response.token_usage,
                 duration_seconds=round(duration, 2),
+                filtered=filtered,
             )
 
             await emit_event("agent_completed", {

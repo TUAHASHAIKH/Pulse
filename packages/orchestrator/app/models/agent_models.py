@@ -215,6 +215,11 @@ class AgentResult(BaseModel):
         default=None,
         description="Error message if the agent failed"
     )
+    filtered: dict[str, int] = Field(
+        default_factory=dict,
+        description="Findings this agent reported that Pulse removed, counted by reason "
+                    "(e.g. 'low confidence', 'over the per-file limit')"
+    )
 
     @property
     def has_critical(self) -> bool:

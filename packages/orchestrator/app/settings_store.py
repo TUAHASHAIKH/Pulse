@@ -33,8 +33,8 @@ DEFAULTS = {
     "min_confidence_threshold": 0.6,
     "repair_min_confidence": 0.6,
     "context_window_lines": 40,
-    "max_findings_per_agent": 10,   # non-critical cap; criticals always kept
-    "max_findings_per_file": 3,     # non-critical cap per file
+    "max_findings_per_agent": 15,   # non-critical cap; criticals always kept
+    "max_findings_per_file": 8,     # non-critical cap per file; criticals don't count toward it
     "strict_evidence_validation": True,
     "agent_timeout_seconds": 120,   # per reviewer agent; on timeout it reports an error
     "repair_concurrency": 2,        # repairs run in parallel sandboxes

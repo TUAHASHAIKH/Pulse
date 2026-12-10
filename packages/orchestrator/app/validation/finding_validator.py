@@ -11,22 +11,42 @@ from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.validation.findings")
 
+# Each agent's own categories. A finding with a category listed here for a
+# DIFFERENT agent is out of domain and dropped (that agent reports it). A
+# category no agent lists (e.g. a new name the model invented) is kept: it
+# used to be dropped silently, which hid real issues like open redirects.
 AGENT_ALLOWED_CATEGORIES: dict[str, set[str]] = {
     "security": {
-        "sql-injection", "command-injection", "code-injection", "xss", "hardcoded-secret",
-        "path-traversal", "insecure-auth", "unsafe-deserialization",
-        "missing-validation", "insecure-dependency", "info-disclosure",
-        "security",
+        "security", "sql-injection", "nosql-injection", "command-injection", "code-injection",
+        "xss", "hardcoded-secret", "path-traversal", "insecure-auth", "broken-access-control",
+        "missing-auth", "weak-crypto", "insecure-randomness", "unsafe-deserialization",
+        "missing-validation", "mass-assignment", "open-redirect", "ssrf", "csrf", "cors",
+        "security-misconfiguration", "info-disclosure", "sensitive-logging",
+        "insecure-storage", "prototype-pollution", "insecure-dependency",
     },
     "performance": {
-        "performance", "n-plus-one", "missing-index", "memory-leak",
-        "inefficient-loop", "re-render",
+        "performance", "n-plus-one", "missing-index", "memory-leak", "inefficient-loop",
+        "re-render", "blocking-io", "missing-pagination", "unbounded-query",
+        "resource-leak", "unnecessary-computation",
     },
     "code_quality": {
-        "code_quality", "dead-code", "complexity", "naming",
-        "code-duplication", "anti-pattern", "syntax-error", "syntax", "bug",
+        "code_quality", "dead-code", "complexity", "naming", "code-duplication",
+        "anti-pattern", "syntax-error", "syntax", "bug", "logic-error", "error-handling",
+        "unchecked-response", "race-condition", "config-order", "type-safety",
+        "maintainability",
     },
 }
+
+
+def category_owner(category: str) -> str | None:
+    """The agent whose domain a category belongs to, or None if no agent lists it."""
+    c = category.lower().strip()
+    for agent, cats in AGENT_ALLOWED_CATEGORIES.items():
+        if c in cats:
+            return agent
+    return None
+
+
 
 
 def _evidence_in_diff(finding: Finding, diff: str, parsed: ParsedDiff, changed_files: list[str]) -> bool:
@@ -86,14 +106,29 @@ def validate_finding(
     if finding.line > 0 and not parsed.line_in_diff(finding.file, finding.line):
         return False, f"line {finding.line} not within any diff hunk for {finding.file}"
 
-    allowed = AGENT_ALLOWED_CATEGORIES.get(agent_name)
-    if allowed and finding.category.lower().strip() not in allowed:
-        return False, f"category '{finding.category}' out of domain for {agent_name}"
+    owner = category_owner(finding.category)
+    if agent_name in AGENT_ALLOWED_CATEGORIES and owner not in (None, agent_name):
+        return False, f"category '{finding.category}' belongs to {owner}, not {agent_name}"
 
     if not _evidence_in_diff(finding, diff, parsed, changed_files):
         return False, "evidence not found in diff"
 
     return True, ""
+
+
+def _reason_key(reason: str) -> str:
+    """Short, countable label for a rejection reason."""
+    if reason.startswith("confidence"):
+        return "low confidence"
+    if reason.startswith("file "):
+        return "file not in the change"
+    if reason.startswith("line "):
+        return "line outside the change"
+    if reason.startswith("category"):
+        return "another agent's category"
+    if reason.startswith("evidence"):
+        return "quoted code not found"
+    return "other"
 
 
 def validate_agent_results(
@@ -107,6 +142,7 @@ def validate_agent_results(
 
     for result in results:
         kept: list[Finding] = []
+        filtered = dict(result.filtered)
         for finding in result.findings:
             ok, reason = validate_finding(
                 finding, result.agent_name, diff, parsed, changed_files
@@ -114,6 +150,8 @@ def validate_agent_results(
             if ok:
                 kept.append(finding)
             else:
+                key = _reason_key(reason)
+                filtered[key] = filtered.get(key, 0) + 1
                 logger.info(
                     f"Rejected finding '{finding.title}' from {result.agent_name}: {reason}"
                 )
@@ -126,6 +164,7 @@ def validate_agent_results(
                 token_usage=result.token_usage,
                 duration_seconds=result.duration_seconds,
                 error=result.error,
+                filtered=filtered,
             )
         )
 

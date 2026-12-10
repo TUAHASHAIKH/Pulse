@@ -28,16 +28,25 @@ def _rank(f: Finding) -> tuple[int, float]:
     return SEVERITY_RANK.get(f.severity, 0), f.confidence or 0.0
 
 
-def apply_post_parse_filters(findings: list[Finding], agent_name: str) -> list[Finding]:
-    """Drop low-confidence findings and cap non-critical findings per file and per agent."""
+def apply_post_parse_filters(
+    findings: list[Finding],
+    agent_name: str,
+    stats: dict[str, int] | None = None,
+) -> list[Finding]:
+    """
+    Drop low-confidence findings and cap non-critical findings per file and per
+    agent. `stats` (if given) is filled with how many were dropped, by reason.
+    """
     min_confidence = float(get_setting("min_confidence_threshold", 0.6))
-    max_per_file = int(get_setting("max_findings_per_file", 3))
-    max_per_agent = int(get_setting("max_findings_per_agent", 10))
+    max_per_file = int(get_setting("max_findings_per_file", 8))
+    max_per_agent = int(get_setting("max_findings_per_agent", 15))
+    stats = stats if stats is not None else {}
 
     confident: list[Finding] = []
     for finding in findings:
         confidence = finding.confidence if finding.confidence is not None else 0.0
         if confidence < min_confidence:
+            stats["low confidence"] = stats.get("low confidence", 0) + 1
             logger.debug(
                 f"{agent_name}: dropped '{finding.title}' "
                 f"(confidence {confidence:.2f} < {min_confidence})"
@@ -56,9 +65,14 @@ def apply_post_parse_filters(findings: list[Finding], agent_name: str) -> list[F
         over_agent = len(kept) >= max_per_agent
         if not is_critical and (over_file or over_agent):
             dropped += 1
+            reason = "over the per-file limit" if over_file else "over the per-agent limit"
+            stats[reason] = stats.get(reason, 0) + 1
             continue
         kept.append(finding)
-        per_file[finding.file] += 1
+        if not is_critical:
+            # criticals are always kept, so they must not use up the budget
+            # that warnings on the same file get
+            per_file[finding.file] += 1
 
     if dropped:
         logger.info(

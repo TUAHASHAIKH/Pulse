@@ -460,6 +460,7 @@ def deduplicate_findings(
             token_usage=result.token_usage,
             duration_seconds=result.duration_seconds,
             error=result.error,
+            filtered=dict(result.filtered),
         ))
 
     removed = total_before - total_after
