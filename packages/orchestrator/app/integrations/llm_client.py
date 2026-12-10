@@ -24,6 +24,7 @@ Usage:
 
 import asyncio
 import json
+import re
 import time
 from typing import Any, Optional, cast
 
@@ -51,10 +52,17 @@ DEFAULT_MODELS = {
     "groq": "openai/gpt-oss-120b",   # Groq retired its Llama 3.x chat models
 }
 
+# Floor for Anthropic calls: room for thinking plus the JSON answer. Kept at
+# 16k so non-streaming requests stay well inside the SDK's HTTP timeout.
+ANTHROPIC_MIN_MAX_TOKENS = 16000
+
 # Smaller model to fall back to if the account cannot use the default one.
 GROQ_FALLBACK_MODEL = "openai/gpt-oss-20b"
 
-# Tool used to force structured output from Anthropic models.
+# Tool Claude calls to return structured output. It is offered with
+# tool_choice "auto" plus an instruction to call it: newer models (Claude
+# Sonnet 5.5, Opus 5.5, Fable 5.1/5.2) reject a forced tool_choice
+# ("tool"/"any") with a 400.
 _RESULT_TOOL_NAME = "submit_result"
 _RESULT_TOOL = {
     "name": _RESULT_TOOL_NAME,
@@ -64,6 +72,12 @@ _RESULT_TOOL = {
     ),
     "input_schema": {"type": "object", "additionalProperties": True},
 }
+
+
+def _rejects_sampling(model: str) -> bool:
+    """True for Claude models (generation 5 and later) that 400 on temperature."""
+    m = re.search(r"claude-(?:opus|sonnet|haiku|fable|mythos)-(\d+)", model.lower())
+    return bool(m) and int(m.group(1)) >= 5
 
 
 class LLMResponse:
@@ -294,7 +308,7 @@ class LLMClient:
         temperature: float,
         max_tokens: int,
     ) -> LLMResponse:
-        """Call Anthropic's Claude API, forcing a structured tool call."""
+        """Call Anthropic's Claude API; the answer comes back as a submit_result tool call."""
         client = self._get_anthropic_client()
 
         start = time.time()
@@ -302,18 +316,21 @@ class LLMClient:
 
         kwargs: dict[str, Any] = {
             "model": model,
-            "max_tokens": max_tokens,
+            # current Claude models think before answering, and thinking
+            # shares this budget: too small and the answer gets cut off
+            "max_tokens": max(max_tokens, ANTHROPIC_MIN_MAX_TOKENS),
             "system": (
                 system_prompt + "\n\n"
-                f"Return your answer by calling the `{_RESULT_TOOL_NAME}` tool "
-                "with the JSON object described above."
+                f"Always return your answer by calling the `{_RESULT_TOOL_NAME}` tool "
+                "exactly once, with the JSON object described above as its input. "
+                "Do not answer in plain text."
             ),
             "messages": [{"role": "user", "content": user_message}],
             "tools": [_RESULT_TOOL],
-            "tool_choice": {"type": "tool", "name": _RESULT_TOOL_NAME},
+            "tool_choice": {"type": "auto"},
         }
-        # Newer models reject an explicit temperature; older ones accept it.
-        if "sonnet-5" not in model.lower() and "claude-5" not in model.lower():
+        # Claude 5-generation models reject sampling parameters; older ones accept them.
+        if not _rejects_sampling(model):
             kwargs["temperature"] = temperature
 
         try:
