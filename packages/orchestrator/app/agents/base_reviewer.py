@@ -8,7 +8,7 @@ import asyncio
 import time
 from typing import Optional
 
-from app.integrations.llm_client import llm_client
+from app.integrations.llm_client import llm_client, unwrap_reply
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.settings_store import get_setting
 from app.utils.logger import setup_logger
@@ -67,11 +67,19 @@ class BaseReviewer:
         if parsed_json is None:
             return [], "Failed to parse LLM response as JSON"
 
+        # older cached replies may still carry a wrapper ({"input": {...}})
+        parsed_json = unwrap_reply(parsed_json)
         if isinstance(parsed_json, list):
             raw_findings = parsed_json
             summary = ""
         elif isinstance(parsed_json, dict):
-            raw_findings = parsed_json.get("findings", [])
+            if "findings" not in parsed_json:
+                # Not the expected shape: say so instead of reporting "clean"
+                raise ValueError(
+                    "reply has no 'findings' list (keys: "
+                    + ", ".join(sorted(map(str, parsed_json))[:6]) + ")"
+                )
+            raw_findings = parsed_json.get("findings") or []
             summary = parsed_json.get("summary", "")
         else:
             return [], "Unexpected LLM response format"

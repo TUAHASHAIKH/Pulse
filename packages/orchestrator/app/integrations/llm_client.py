@@ -45,6 +45,35 @@ MAX_RETRIES = 3
 # zero issues.
 DEFAULT_MAX_TOKENS = 8192
 
+# Keys a model sometimes wraps its whole answer in, e.g. Claude's tool call
+# arriving as {"input": {"findings": [...]}} instead of {"findings": [...]}.
+_WRAPPER_KEYS = ("input", "parameters", "arguments", "result", "output", "response", "data")
+
+
+def unwrap_reply(value):
+    """
+    Remove one or more wrapper layers around a structured reply. Only unwraps a
+    dict whose sole key is a known wrapper (or whose only dict value holds the
+    answer), so a real answer is never changed.
+    """
+    for _ in range(3):
+        if not isinstance(value, dict) or len(value) != 1:
+            return value
+        (key, inner), = value.items()
+        if key in _WRAPPER_KEYS and isinstance(inner, (dict, list)):
+            value = inner
+        elif isinstance(inner, str) and key in _WRAPPER_KEYS:
+            try:
+                parsed = json.loads(inner)
+            except ValueError:
+                return value
+            if not isinstance(parsed, (dict, list)):
+                return value
+            value = parsed
+        else:
+            return value
+    return value
+
 # Defaults per provider — override with LLM_MODEL or "llm_model" in config.
 DEFAULT_MODELS = {
     "anthropic": "claude-sonnet-5-5",
@@ -353,7 +382,7 @@ class LLMClient:
             if block_type == "tool_use" and getattr(block, "name", "") == _RESULT_TOOL_NAME:
                 block_input = getattr(block, "input", None)
                 if isinstance(block_input, (dict, list)):
-                    parsed = block_input
+                    parsed = unwrap_reply(block_input)
             elif block_type == "text":
                 text_parts.append(getattr(block, "text", ""))
 

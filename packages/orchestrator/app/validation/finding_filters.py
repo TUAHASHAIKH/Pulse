@@ -58,11 +58,12 @@ def apply_post_parse_filters(
 
     kept: list[Finding] = []
     per_file: dict[str, int] = defaultdict(int)
+    non_critical = 0
     dropped = 0
     for finding in confident:
         is_critical = finding.severity == Severity.CRITICAL
         over_file = per_file[finding.file] >= max_per_file
-        over_agent = len(kept) >= max_per_agent
+        over_agent = non_critical >= max_per_agent
         if not is_critical and (over_file or over_agent):
             dropped += 1
             reason = "over the per-file limit" if over_file else "over the per-agent limit"
@@ -71,8 +72,9 @@ def apply_post_parse_filters(
         kept.append(finding)
         if not is_critical:
             # criticals are always kept, so they must not use up the budget
-            # that warnings on the same file get
+            # that warnings get, per file or per agent
             per_file[finding.file] += 1
+            non_critical += 1
 
     if dropped:
         logger.info(
