@@ -238,6 +238,7 @@ class RepairStatus(str, Enum):
     SUCCEEDED = "succeeded"
     UNVERIFIED = "unverified"
     FAILED = "failed"
+    SKIPPED = "skipped"  # the flagged code is no longer in the file on disk
 
 
 class FixDeliveryMethod(str, Enum):

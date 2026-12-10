@@ -117,7 +117,7 @@ async def _repair(
 
     # A working patch replaces every repair it now covers. A failed one only
     # replaces this finding's own repair, so verified fixes are not lost.
-    replaced = set(result.finding_indices or [finding_index]) if result.status.value != "failed" else {finding_index}
+    replaced = set(result.finding_indices or [finding_index]) if result.status.value not in ("failed", "skipped") else {finding_index}
     repairs = [r for r in review["repair_results"] if not any(r.covers(i) for i in replaced)]
     repairs.append(result)
     review["repair_results"] = sorted(repairs, key=lambda r: r.finding_index)

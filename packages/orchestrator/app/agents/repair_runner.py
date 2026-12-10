@@ -4,16 +4,19 @@ Pulse Orchestrator — Repair Runner
 
 from __future__ import annotations
 
+import re
 import time
-from typing import Optional
+from pathlib import Path
 
 from app.agents import repair_agent
-from app.sandbox.docker_runner import docker_runner
+from app.agents.repair_planner import _evidence_lines
+from app.context.context_builder import _resolve_file
 from app.models.agent_models import Finding, RepairResult, RepairStatus
+from app.sandbox.docker_runner import docker_runner
 from app.settings_store import get_setting
+from app.utils.logger import setup_logger
 from app.validation.patch_validator import validate_patch
 from app.ws.socket_server import emit_event
-from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.repair")
 
@@ -35,7 +38,7 @@ def _detect_test_command(changed_files: list[str]) -> str:
 
 def _validate_patch_or_error(
     patch: str,
-    project_path: Optional[str],
+    project_path: str | None,
     finding: Finding,
 ) -> tuple[bool, str, str]:
     """Returns (ok, error_message, cleaned_patch)."""
@@ -49,14 +52,49 @@ def _validate_patch_or_error(
     return False, validation.message, validation.cleaned_patch or patch
 
 
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def gone_from_disk(project_path: str | None, findings: list[Finding]) -> str | None:
+    """
+    Why the flagged code can't be repaired on disk, or None if it can.
+
+    Reviews read the diff (e.g. staged changes) while patches are applied to
+    the working copy. If the file was deleted, or every line a finding quotes
+    was edited away after staging, no patch can apply and the repair agent
+    would spend all its attempts failing.
+    """
+    if not project_path:
+        return None
+    file = findings[0].file
+    resolved = _resolve_file(Path(project_path), file)
+    if resolved is None:
+        return f"{file} is no longer in your working copy."
+    quoted = [ev for f in findings for ev in _evidence_lines(f)]
+    if not quoted:
+        return None  # nothing to look for; let the repair agent try
+    try:
+        on_disk = _squash(resolved.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+    if any(_squash(ev) in on_disk for ev in quoted):
+        return None
+    return (
+        f"The flagged code is no longer in {file} on disk — it was changed after "
+        "the reviewed diff was made (for example, edited after staging). "
+        "Review again to check the current version."
+    )
+
+
 async def run_repair(
     finding: Finding,
     finding_index: int,
     diff: str,
     changed_files: list[str],
-    project_path: Optional[str] = None,
-    test_command: Optional[str] = None,
-    related: Optional[list[tuple[int, Finding]]] = None,
+    project_path: str | None = None,
+    test_command: str | None = None,
+    related: list[tuple[int, Finding]] | None = None,
 ) -> RepairResult:
     """
     Repair `finding` (and the `related` findings in the same code, from the
@@ -84,6 +122,31 @@ async def run_repair(
         "finding_file": finding.file,
         "max_attempts": max_attempts,
     })
+
+    reason = gone_from_disk(project_path, [finding, *related_findings])
+    if reason:
+        logger.info(f"Repair skipped for '{finding.title}': {reason}")
+        result = RepairResult(
+            finding_index=finding_index,
+            finding_indices=indices,
+            finding_title=title,
+            finding_file=finding.file,
+            patch="",
+            explanation=reason,
+            tests_passed=False,
+            attempts_taken=0,
+            status=RepairStatus.SKIPPED,
+            confidence=0.0,
+            duration_seconds=round(time.time() - start_time, 2),
+            error=reason,
+        )
+        await emit_event("repair_skipped", {
+            "finding_index": finding_index,
+            "finding_indices": indices,
+            "finding_title": title,
+            "reason": reason,
+        })
+        return result
 
     previous_errors: list[str] = []
     last_patch = ""
@@ -196,7 +259,7 @@ async def run_repair(
 
             except Exception as e:
                 logger.error(f"Sandbox error on attempt {attempt}: {e}")
-                previous_errors.append(f"Sandbox error: {str(e)}")
+                previous_errors.append(f"Sandbox error: {e!s}")
             finally:
                 if container_id:
                     try:
