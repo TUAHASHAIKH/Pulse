@@ -191,7 +191,8 @@ function FindingDetail({
   onSelect: (index: number) => void;
 }) {
   const hasRepair = repairStatus !== undefined;
-  const repairFailed = repairStatus === "failed";
+  // a skipped repair can be tried again too, e.g. after the file was changed back
+  const repairFailed = repairStatus === "failed" || repairStatus === "skipped";
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 

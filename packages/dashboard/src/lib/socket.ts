@@ -107,7 +107,8 @@ export interface RepairResult {
   test_output: string;
   tests_passed: boolean;
   attempts_taken: number;
-  status: "pending" | "running" | "succeeded" | "failed" | "unverified";
+  /** skipped: the flagged code was no longer in the file on disk, so no fix was attempted */
+  status: "pending" | "running" | "succeeded" | "failed" | "unverified" | "skipped";
   confidence: number;
   duration_seconds: number;
   error?: string;
@@ -128,6 +129,7 @@ export interface PulseEvent {
     | "repair_attempt"
     | "repair_succeeded"
     | "repair_failed"
+    | "repair_skipped"
     | "static_analysis_completed"
     | "findings_suppressed"
     | "fix_delivered";
@@ -212,6 +214,7 @@ export function usePulseSocket() {
     socketInstance.on("repair_attempt", (data) => addEvent("repair_attempt", data));
     socketInstance.on("repair_succeeded", (data) => addEvent("repair_succeeded", data));
     socketInstance.on("repair_failed", (data) => addEvent("repair_failed", data));
+    socketInstance.on("repair_skipped", (data) => addEvent("repair_skipped", data));
     socketInstance.on("static_analysis_completed", (data) => addEvent("static_analysis_completed", data));
     socketInstance.on("findings_suppressed", (data) => addEvent("findings_suppressed", data));
     socketInstance.on("fix_delivered", (data) => addEvent("fix_delivered", data));
@@ -499,7 +502,7 @@ export function usePulseSocket() {
       if (e.type !== "repair_completed" || e.payload.review_id !== currentReviewId || !e.payload.repair) continue;
       const repair = e.payload.repair as RepairResult;
       const replaced =
-        repair.status === "failed" ? [e.payload.finding_index as number] : repair.finding_indices?.length ? repair.finding_indices : [repair.finding_index];
+        repair.status === "failed" || repair.status === "skipped" ? [e.payload.finding_index as number] : repair.finding_indices?.length ? repair.finding_indices : [repair.finding_index];
       list = list.filter((r) => !replaced.some((i) => repairCovers(r, i)));
       list.push(repair);
     }
@@ -514,7 +517,7 @@ export function usePulseSocket() {
       if (typeof i !== "number") continue;
       const all: number[] = e.payload?.finding_indices?.length ? e.payload.finding_indices : [i];
       if (e.type === "repair_started") all.forEach((n) => running.add(n));
-      if (e.type === "repair_succeeded" || e.type === "repair_failed" || e.type === "repair_completed") all.forEach((n) => running.delete(n));
+      if (e.type === "repair_succeeded" || e.type === "repair_failed" || e.type === "repair_skipped" || e.type === "repair_completed") all.forEach((n) => running.delete(n));
       if (e.type === "review_cancelled") running.clear();
     }
     return running;

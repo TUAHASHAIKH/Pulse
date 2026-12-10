@@ -17,6 +17,7 @@ const STATUS: Record<RepairResult["status"], { label: string; className: string 
   failed: { label: "Failed", className: ui.pillCrit },
   running: { label: "Running", className: ui.pillAccent },
   pending: { label: "Waiting", className: ui.pill },
+  skipped: { label: "Skipped", className: ui.pill },
 };
 
 export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | null }) {
@@ -207,6 +208,11 @@ function RepairDetail({
       )}
 
       {repair.status === "failed" && repair.error && <p className={styles.error}>{repair.error}</p>}
+      {repair.status === "skipped" && (
+        <p className={styles.note} role="status">
+          No fix was attempted. If the issue is still there, run the review again.
+        </p>
+      )}
 
       {canDeliver && (
         <div className={styles.deliver}>
