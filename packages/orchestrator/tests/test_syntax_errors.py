@@ -63,7 +63,7 @@ def test_validate_finding_rejects_syntax_error_for_wrong_agent():
         finding, "security", SAMPLE_DIFF_WITH_SYNTAX_ERROR, parsed, ["src/utils.py"]
     )
     assert ok is False
-    assert "out of domain" in reason
+    assert "belongs to code_quality" in reason
 
 
 def test_syntax_error_domain_ownership():

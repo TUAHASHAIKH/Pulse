@@ -1,44 +1,59 @@
-"""Finding caps: per file and per agent, but critical findings are never dropped."""
+"""Pulse must not silently throw away real findings."""
 
-from app.models.agent_models import Finding, Severity
-from app.validation import finding_filters
+from app.context.diff_parser import parse_diff
+from app.models.agent_models import AgentResult, Finding, Severity
+from app.validation.finding_filters import apply_post_parse_filters
+from app.validation.finding_validator import category_owner, validate_agent_results
 
-SETTINGS = {
-    "min_confidence_threshold": 0.6,
-    "max_findings_per_file": 3,
-    "max_findings_per_agent": 10,
-}
-
-
-def _f(file: str, severity: Severity, confidence: float = 0.9, n: int = 0) -> Finding:
-    return Finding(
-        file=file, line=n + 1, severity=severity, category="security",
-        title=f"{severity.value} {n}", explanation="", suggested_fix="",
-        confidence=confidence, evidence="",
-    )
-
-
-def _filter(monkeypatch, findings):
-    monkeypatch.setattr(finding_filters, "get_setting", lambda k, d=None: SETTINGS.get(k, d))
-    return finding_filters.apply_post_parse_filters(findings, "security")
+DIFF = """diff --git a/backend/index.js b/backend/index.js
+--- a/backend/index.js
++++ b/backend/index.js
+@@ -1,2 +1,6 @@
+ const app = express();
++app.get('/api/redirect', (req, res) => {
++  res.redirect(req.query.url);
++});
++await Todo.findByIdAndUpdate(req.params.id, req.body);
+ module.exports = app;
+"""
 
 
-def test_criticals_survive_any_cap(monkeypatch):
-    findings = [_f("a.py", Severity.CRITICAL, n=i) for i in range(15)]
-    assert len(_filter(monkeypatch, findings)) == 15
+def f(sev, category="bug", file="backend/index.js", line=2, conf=0.9, evidence="", title="t"):
+    return Finding(file=file, line=line, severity=sev, category=category, title=title,
+                   explanation="", confidence=conf, evidence=evidence)
 
 
-def test_per_file_cap_spreads_findings(monkeypatch):
-    findings = [_f("noisy.py", Severity.WARNING, n=i) for i in range(8)]
-    findings += [_f("other.py", Severity.WARNING, n=i) for i in range(2)]
-    kept = _filter(monkeypatch, findings)
-    assert sum(f.file == "noisy.py" for f in kept) == 3
-    assert sum(f.file == "other.py" for f in kept) == 2
+def test_criticals_do_not_use_up_the_per_file_budget():
+    findings = [f(Severity.CRITICAL, title=f"c{i}") for i in range(5)] + \
+               [f(Severity.WARNING, title=f"w{i}") for i in range(8)]
+    stats = {}
+    kept = apply_post_parse_filters(findings, "performance", stats)
+    assert len(kept) == 13 and stats == {}          # 5 criticals + all 8 warnings
 
 
-def test_agent_cap_and_low_confidence(monkeypatch):
-    findings = [_f(f"f{i}.py", Severity.INFO, n=i) for i in range(20)]
-    findings.append(_f("x.py", Severity.WARNING, confidence=0.3))
-    kept = _filter(monkeypatch, findings)
-    assert len(kept) == 10
-    assert all(f.confidence >= 0.6 for f in kept)
+def test_dropped_findings_are_counted_by_reason():
+    findings = [f(Severity.WARNING, title=f"w{i}") for i in range(10)] + [f(Severity.INFO, conf=0.3)]
+    stats = {}
+    kept = apply_post_parse_filters(findings, "performance", stats)
+    assert len(kept) == 8
+    assert stats == {"over the per-file limit": 2, "low confidence": 1}
+
+
+def test_new_category_names_are_kept_not_dropped():
+    parsed = parse_diff(DIFF)
+    findings = [
+        f(Severity.CRITICAL, "open-redirect", evidence="+  res.redirect(req.query.url);", line=3),
+        f(Severity.CRITICAL, "mass-assignment", evidence="+await Todo.findByIdAndUpdate(req.params.id, req.body);", line=5),
+        f(Severity.WARNING, "made-up-category", evidence="+  res.redirect(req.query.url);", line=3),
+        f(Severity.WARNING, "naming", evidence="+  res.redirect(req.query.url);", line=3),  # code quality's
+    ]
+    out = validate_agent_results([AgentResult(agent_name="security", findings=findings)], DIFF, parsed, ["backend/index.js"])[0]
+    assert [x.category for x in out.findings] == ["open-redirect", "mass-assignment", "made-up-category"]
+    assert out.filtered == {"another agent's category": 1}
+
+
+def test_category_owner():
+    assert category_owner("XSS") == "security"
+    assert category_owner("blocking-io") == "performance"
+    assert category_owner("error-handling") == "code_quality"
+    assert category_owner("something-new") is None
