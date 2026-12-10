@@ -335,12 +335,24 @@ def _pick_winner(
     return finding_a, agent_a
 
 
+# "delete this file", "remove the stray placeholder file", "remove new.jsx
+# entirely": the verb must act on the file itself. A fix that merely mentions
+# a file ("remove the duplicate requires at the top of the file") must not
+# match, or it would wipe out every other finding in that file.
+_FILE_DELETION = re.compile(
+    r"\b(remove|delete|deleting|removing)\s+"
+    r"(the\s+|this\s+|that\s+)?"
+    r"((entire|whole|stray|unused|empty|placeholder|leftover|debug|temporary|test)\s+){0,3}"
+    r"(file|page)\b(?!\s*(read|write|path|name|system|upload|access|content))"
+    r"|\b(remove|delete)\s+[\w./-]+\.(jsx?|tsx?|py|vue|css|html)\s+(entirely|completely|altogether)"
+    r"|\b(file|page)\s+(should|can|could)\s+be\s+(removed|deleted)\b"
+)
+
+
 def _is_file_deletion(finding: Finding) -> bool:
-    """Detect if a finding suggests removing or deleting the entire file."""
-    text = (finding.title + " " + (finding.suggested_fix or "")).lower()
-    has_remove = bool(re.search(r'\b(remove|removed|removes|removing|delete|deleted|deletes|deleting)\b', text))
-    has_file = bool(re.search(r'\b(file|page|route)\b', text))
-    return has_remove and has_file
+    """True only when the finding's fix is to delete the whole file."""
+    text = " ".join((finding.title + " " + (finding.suggested_fix or "")).lower().split())
+    return bool(_FILE_DELETION.search(text))
 
 
 
