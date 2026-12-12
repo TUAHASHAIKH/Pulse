@@ -126,6 +126,7 @@ export interface PulseEvent {
     | "agent_completed"
     | "review_completed"
     | "review_cancelled"
+    | "review_failed"
     | "repair_completed"
     | "repair_started"
     | "repair_attempt"
@@ -160,6 +161,8 @@ export interface ReviewSession {
   results?: AgentResult[];
   isActive: boolean;
   cancelled: boolean;
+  /** Why the review could not run (e.g. the pull request was not found) */
+  error?: string;
   /** Opened from .pulse/history rather than watched live */
   saved: boolean;
 }
@@ -221,6 +224,7 @@ export function usePulseSocket() {
     socketInstance.on("findings_suppressed", (data) => addEvent("findings_suppressed", data));
     socketInstance.on("fix_delivered", (data) => addEvent("fix_delivered", data));
     socketInstance.on("review_cancelled", (data) => addEvent("review_cancelled", data));
+    socketInstance.on("review_failed", (data) => addEvent("review_failed", data));
     socketInstance.on("repair_completed", (data) => addEvent("repair_completed", data));
 
     setSocket(socketInstance);
@@ -275,7 +279,7 @@ export function usePulseSocket() {
         });
       }
 
-      if (event.type === "review_cancelled") {
+      if (event.type === "review_cancelled" || event.type === "review_failed") {
         for (const [id, st] of states) {
           if (st.status === "running") states.set(id, { ...st, status: "idle", summary: "cancelled" });
         }
@@ -347,9 +351,10 @@ export function usePulseSocket() {
     const allCompletions = events.filter((e) => e.type === "review_completed" && e.payload.review_id === reviewId);
     const cancelEvent = events.find((e) => e.type === "review_cancelled" && e.payload.review_id === reviewId);
     const cancelled = Boolean(cancelEvent);
+    const failEvent = events.find((e) => e.type === "review_failed" && e.payload.review_id === reviewId);
 
     // It's active if we have more starts than completions (a batch is currently running)
-    const isActive = !cancelled && allStarts.length > allCompletions.length;
+    const isActive = !cancelled && !failEvent && allStarts.length > allCompletions.length;
 
     const totalFindings = allCompletions.reduce(
       (sum, e) => sum + (e.payload.total_findings || 0),
@@ -360,11 +365,12 @@ export function usePulseSocket() {
       reviewId,
       source: reviewStarted.payload.source,
       startedAt: allStarts[allStarts.length - 1].timestamp, // oldest start event
-      completedAt: cancelEvent?.timestamp ?? (allCompletions.length > 0 ? allCompletions[0].timestamp : undefined), // newest completion
+      completedAt: cancelEvent?.timestamp ?? failEvent?.timestamp ?? (allCompletions.length > 0 ? allCompletions[0].timestamp : undefined), // newest completion
       totalFindings,
       results: allCompletions.flatMap((e) => e.payload.results || []),
       isActive,
       cancelled,
+      error: failEvent ? failEvent.payload.error || "The review could not run" : undefined,
       saved: false,
     };
   }, [events]);
@@ -520,7 +526,7 @@ export function usePulseSocket() {
       const all: number[] = e.payload?.finding_indices?.length ? e.payload.finding_indices : [i];
       if (e.type === "repair_started") all.forEach((n) => running.add(n));
       if (e.type === "repair_succeeded" || e.type === "repair_failed" || e.type === "repair_skipped" || e.type === "repair_completed") all.forEach((n) => running.delete(n));
-      if (e.type === "review_cancelled") running.clear();
+      if (e.type === "review_cancelled" || e.type === "review_failed") running.clear();
     }
     return running;
   }, [events]);

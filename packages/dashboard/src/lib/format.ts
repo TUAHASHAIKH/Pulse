@@ -89,6 +89,8 @@ export function describeEvent(e: PulseEvent): { text: string; tone: Tone } | nul
       return { text: `review complete · ${p.total_findings ?? 0} finding(s)`, tone: "ok" };
     case "review_cancelled":
       return { text: "review cancelled", tone: "dim" };
+    case "review_failed":
+      return { text: `review failed · ${p.error ?? ""}`, tone: "crit" };
     case "repair_completed":
       return p.error
         ? { text: `repair failed · ${p.error}`, tone: "crit" }

@@ -65,13 +65,18 @@ export function FindingsView({
   const agentErrors = (currentReview?.results || []).filter((r) => r.error);
   const totalSeconds = Math.max(0, ...(currentReview?.results || []).map((r) => r.duration_seconds || 0));
 
-  if (!currentReview || (agentFindings.length === 0 && !currentReview.completedAt)) {
+  /* A review that failed or was cancelled found nothing because it never finished: not "clean" */
+  const stopped = currentReview?.error ? "Review failed" : currentReview?.cancelled ? "Review cancelled" : null;
+
+  if (!currentReview || (agentFindings.length === 0 && (stopped || !currentReview.completedAt))) {
     return (
       <div className={ui.page}>
         <PageHeader title="Findings" />
         <div className={ui.card}>
-          <EmptyState icon={<ShieldCheck size={24} aria-hidden />} title={currentReview?.isActive ? "Review in progress" : "No findings yet"}>
-            {currentReview?.isActive
+          <EmptyState icon={<ShieldCheck size={24} aria-hidden />} title={stopped ?? (currentReview?.isActive ? "Review in progress" : "No findings yet")}>
+            {stopped
+              ? currentReview?.error ?? "It was stopped before it finished, so this code has not been checked."
+              : currentReview?.isActive
               ? "Findings appear here when the agents finish."
               : "Run a review to see security, performance and code-quality findings for your changes."}
           </EmptyState>
