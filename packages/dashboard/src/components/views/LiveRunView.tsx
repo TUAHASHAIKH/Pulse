@@ -64,7 +64,8 @@ export function LiveRunView({
     });
     const reviewerError = started.some((a) => agentStates.get(a)?.status === "error");
     const repair = agentStates.get("repair");
-    const finished = !isActive && has("review_completed");
+    const finished =
+      !isActive && (has("review_completed") || Boolean(currentReview?.saved && !currentReview.cancelled));
 
     const agentsStarted = started.length > 0;
     const staticDone = has("static_analysis_completed") || agentsStarted || finished;
@@ -88,8 +89,8 @@ export function LiveRunView({
         note: repair && repair.status !== "running" ? repair.summary : undefined,
       },
     ];
-    // A cancelled run stops where it was: nothing is still running
-    if (currentReview?.cancelled) return list.map((st) => (st.state === "running" ? { ...st, state: "waiting" as StepState } : st));
+    // A cancelled or failed run stops where it was: nothing is still running
+    if (currentReview?.cancelled || currentReview?.error) return list.map((st) => (st.state === "running" ? { ...st, state: "waiting" as StepState } : st));
     return list;
   }, [currentEvents, agentStates, currentReview, isActive, staticAnalysis]);
 
@@ -115,6 +116,8 @@ export function LiveRunView({
             ? "Reviewing your changes"
             : currentReview.cancelled
               ? "Review cancelled"
+              : currentReview.error
+                ? "Review failed"
               : "Last review finished"
       }
     >
@@ -144,6 +147,8 @@ export function LiveRunView({
               ? "Waiting for a review — run one here, with `pulse review`, or on git push"
               : currentReview.cancelled
                 ? `Cancelled after ${doneCount} of ${steps.length} steps`
+                : currentReview.error
+                ? currentReview.error
                 : runningIndex >= 0
                 ? `Step ${runningIndex + 1} of ${steps.length} · ${steps[runningIndex].label.toLowerCase()}`
                 : "All steps finished"}
