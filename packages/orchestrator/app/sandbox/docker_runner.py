@@ -185,6 +185,7 @@ class DockerRunner:
                 dirs[:] = [
                     d for d in dirs
                     if d not in {
+                        '.pulse',  # holds the user's API keys
                         'node_modules', '.git', '.venv', '__pycache__',
                         '.next', 'dist', 'build', '.pytest_cache',
                     }
