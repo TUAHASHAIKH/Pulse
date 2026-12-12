@@ -1,0 +1,346 @@
+"""
+System-level tests: HTTP request in, review pipeline, report out.
+
+The real FastAPI app and the real LangGraph pipeline run; only the LLM, GitHub
+and Docker are replaced with fakes, so the tests need no keys and cost nothing.
+"""
+
+import asyncio
+import hashlib
+import hmac
+import json
+import time
+
+import httpx
+import pytest
+
+from app import settings_store
+from app.agents import architect_agent, repair_runner, review_runner
+from app.agents.formatter import format_as_github_comment
+from app.integrations import llm_client as llm_module
+from app.integrations.llm_client import LLMResponse
+from app.main import app, settings
+from app.models.agent_models import (
+    AgentResult, Finding, RepairStatus, ReviewAPIResponse, ReviewRequest, ReviewSource, Severity, TokenUsage,
+)
+from app.utils.prompts import get_prompt_path
+from app.webhooks import github_handler
+
+SECRET = "test-webhook-secret"
+DIFF = (
+    "diff --git a/src/users.js b/src/users.js\n--- a/src/users.js\n+++ b/src/users.js\n"
+    "@@ -1,1 +1,4 @@\n const app = express();\n"
+    "+app.get('/calc', (req, res) => res.send(eval(req.query.x)));\n"
+    "+for (const t of todos) await Todo.findById(t.id);\n"
+    "+function a(b, c, d, e, f, g) { return 1; }\n"
+)
+FINDINGS = {
+    # each agent suggests its own fix: identical fixes on nearby lines count as duplicates
+    "security": ("code-injection", 2, "eval of user input", "Parse the number and drop eval", "app.get('/calc', (req, res) => res.send(eval(req.query.x)));"),
+    "performance": ("n-plus-one", 3, "Query inside a loop", "Fetch all rows with one $in query", "for (const t of todos) await Todo.findById(t.id);"),
+    "code_quality": ("complexity", 4, "Too many parameters", "Pass an options object instead", "function a(b, c, d, e, f, g) { return 1; }"),
+}
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    """Own .pulse/ folder and webhook secret; auto-repair off unless a test needs it."""
+    path = tmp_path / ".pulse" / "settings.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"auto_repair": False}), encoding="utf-8")
+    monkeypatch.setattr(settings_store, "_get_settings_path", lambda: path)
+    monkeypatch.setattr(review_runner, "_review_store", {})
+    monkeypatch.setattr(review_runner, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(settings, "github_webhook_secret", SECRET)
+
+
+def _client():
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+def _signed(payload: dict, event="pull_request", secret=SECRET):
+    body = json.dumps(payload).encode()
+    sig = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return {"content": body, "headers": {
+        "X-Hub-Signature-256": sig, "X-GitHub-Event": event, "Content-Type": "application/json"}}
+
+
+def _pr(action="opened", number=7):
+    return {"action": action, "repository": {"full_name": "acme/shop"}, "pull_request": {
+        "number": number, "title": "Add search", "user": {"login": "dev"},
+        "head": {"sha": "abc", "ref": "feature"}, "base": {"ref": "main"}}}
+
+
+def _agent_of(system_prompt: str) -> str:
+    for agent in FINDINGS:
+        if get_prompt_path(agent).read_text(encoding="utf-8").strip()[:60] in system_prompt:
+            return agent
+    raise AssertionError("unknown agent prompt")
+
+
+def _fake_llm(monkeypatch, delay=0.0):
+    """Every agent 'finds' its own issue. Returns the list of agents called."""
+    called = []
+
+    async def fake_call(**kwargs):
+        agent = _agent_of(kwargs["system_prompt"])
+        called.append(agent)
+        await asyncio.sleep(delay)
+        category, line, title, fix, evidence = FINDINGS[agent]
+        reply = {"summary": "s", "findings": [{
+            "file": "src/users.js", "line": line, "severity": "critical", "category": category, "title": title,
+            "explanation": "because", "suggested_fix": fix, "confidence": 0.95, "evidence": evidence}]}
+        return LLMResponse(content="", parsed_json=reply, token_usage=TokenUsage(input_tokens=10, output_tokens=5),
+                           model="fake", duration_seconds=delay)
+
+    monkeypatch.setattr(llm_module.llm_client, "call", fake_call)
+    return called
+
+
+# ─── Webhook ───
+
+def test_forged_webhook_is_rejected_and_starts_nothing(monkeypatch):
+    started = []
+
+    async def fake_review(request):
+        started.append(request)
+
+    monkeypatch.setattr(github_handler, "run_review", fake_review)
+
+    async def go():
+        async with _client() as c:
+            forged = await c.post("/webhook/github", **_signed(_pr(), secret="wrong"))
+            unsigned = await c.post("/webhook/github", json=_pr())
+        return forged.status_code, unsigned.status_code
+
+    assert asyncio.run(go()) == (401, 401)
+    assert started == []
+
+
+@pytest.mark.parametrize("action,status", [
+    ("opened", "review_started"), ("synchronize", "review_started"), ("closed", "ignored"), ("labeled", "ignored")])
+def test_webhook_reviews_only_opened_and_updated_prs(monkeypatch, action, status):
+    started = []
+
+    async def fake_review(request):
+        started.append(request)
+        return ReviewAPIResponse(status="completed", message="ok")
+
+    monkeypatch.setattr(github_handler, "run_review", fake_review)
+
+    async def go():
+        async with _client() as c:
+            r = await c.post("/webhook/github", **_signed(_pr(action)))
+        await asyncio.sleep(0)
+        return r
+
+    r = asyncio.run(go())
+    assert r.status_code == 200 and r.json()["status"] == status
+    assert len(started) == (status == "review_started")
+    if started:
+        assert (started[0].repo, started[0].pr_number) == ("acme/shop", 7)
+
+
+def test_webhook_answers_fast_and_takes_10_at_once(monkeypatch):
+    """A slow review must not hold up the answer to GitHub (limit: 2 seconds)."""
+    started = []
+
+    async def slow_review(request):
+        started.append(request.pr_number)
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(github_handler, "run_review", slow_review)
+
+    async def go():
+        async with _client() as c:
+            t = time.perf_counter()
+            replies = await asyncio.gather(*[
+                c.post("/webhook/github", **_signed(_pr(number=n))) for n in range(10)])
+            took = time.perf_counter() - t
+        await asyncio.sleep(0)
+        return replies, took
+
+    replies, took = asyncio.run(go())
+    assert [r.status_code for r in replies] == [200] * 10
+    assert sorted(started) == list(range(10))
+    assert took < 2
+
+
+def test_cors_allows_only_the_dashboard():
+    async def go():
+        async with _client() as c:
+            ok = await c.get("/health", headers={"Origin": "http://localhost:3000"})
+            bad = await c.get("/health", headers={"Origin": "http://evil.example"})
+        return ok, bad
+
+    ok, bad = asyncio.run(go())
+    assert ok.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert "access-control-allow-origin" not in bad.headers
+
+
+# ─── Review pipeline ───
+
+def test_review_api_runs_all_agents_and_saves_the_review(monkeypatch):
+    called = _fake_llm(monkeypatch)
+
+    async def go():
+        async with _client() as c:
+            r = (await c.post("/api/review", json={"diff": DIFF})).json()
+            saved = (await c.get(f"/api/reviews/{r['review_id']}")).json()
+        return r, saved
+
+    r, saved = asyncio.run(go())
+    assert sorted(called) == ["code_quality", "performance", "security"]
+    assert r["status"] == "completed" and r["review_id"]
+    found = {(x["agent_name"], f["category"]) for x in r["results"] for f in x["findings"]}
+    assert found == {("security", "code-injection"), ("performance", "n-plus-one"), ("code_quality", "complexity")}
+    for x in r["results"]:
+        for f in x["findings"]:
+            assert all(f[k] for k in ("file", "line", "severity", "category", "title", "explanation",
+                                      "suggested_fix", "confidence", "evidence"))
+        assert x["token_usage"]["input_tokens"] == 10
+    assert saved["status"] == "completed"
+
+
+def test_agents_run_in_parallel(monkeypatch):
+    _fake_llm(monkeypatch, delay=0.5)
+    t = time.perf_counter()
+    r = asyncio.run(review_runner.run_review(ReviewRequest(diff=DIFF, source=ReviewSource.MANUAL)))
+    took = time.perf_counter() - t
+    assert len(r.results) == 3
+    assert max(x.duration_seconds for x in r.results) >= 0.5
+    assert took < 1.4  # one after another would need at least 1.5 s
+
+
+def test_pull_request_review_fetches_the_diff_and_posts_one_comment(monkeypatch):
+    _fake_llm(monkeypatch)
+    posted = []
+
+    async def diff(repo, number):
+        return DIFF
+
+    async def files(repo, number):
+        return [{"filename": "src/users.js"}]
+
+    async def comment(repo, number, body):
+        posted.append((repo, number, body))
+
+    monkeypatch.setattr(review_runner.github_client, "fetch_pr_diff", diff)
+    monkeypatch.setattr(review_runner.github_client, "fetch_pr_files", files)
+    monkeypatch.setattr(review_runner.github_client, "post_pr_comment", comment)
+    asyncio.run(review_runner.run_review(
+        ReviewRequest(diff="", repo="acme/shop", pr_number=7, source=ReviewSource.GITHUB_PR)))
+
+    [(repo, number, body)] = posted
+    assert (repo, number) == ("acme/shop", 7)
+    for text in ("3 critical", "eval of user input", "Query inside a loop", "Too many parameters", "src/users.js"):
+        assert text in body
+
+
+def _record_events(monkeypatch):
+    events = []
+
+    async def emit(name, data):
+        events.append((name, data))
+
+    monkeypatch.setattr(review_runner, "emit_event", emit)
+    return events
+
+
+def test_unreachable_pull_request_is_announced_as_failed(monkeypatch):
+    """Found in system testing: the dashboard kept showing the review as running forever."""
+    events = _record_events(monkeypatch)
+
+    async def not_found(repo, number):
+        raise RuntimeError("PR #7 not found in acme/shop")
+
+    monkeypatch.setattr(review_runner.github_client, "fetch_pr_diff", not_found)
+    r = asyncio.run(review_runner.run_review(
+        ReviewRequest(diff="", repo="acme/shop", pr_number=7, source=ReviewSource.GITHUB_PR)))
+    assert r.status == "error"
+    assert [name for name, _ in events] == ["review_started", "review_failed"]
+    assert events[1][1]["review_id"] == r.review_id and "not found" in events[1][1]["error"]
+
+
+def test_crashed_review_is_announced_as_failed(monkeypatch):
+    events = _record_events(monkeypatch)
+
+    class BrokenGraph:
+        async def ainvoke(self, state):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(review_runner, "review_graph", BrokenGraph())
+    with pytest.raises(RuntimeError):
+        asyncio.run(review_runner.run_review(ReviewRequest(diff=DIFF, source=ReviewSource.MANUAL)))
+    assert events[-1][0] == "review_failed" and events[-1][1]["error"] == "boom"
+
+
+@pytest.mark.parametrize("files,routes", [
+    (["src/app.js"], ["security", "performance", "quality"]),
+    (["README.md", "package-lock.json"], []),
+    (["tests/test_app.py"], ["security", "quality"]),
+    (["logo.png"], []),
+])
+def test_architect_picks_agents_by_file_type(files, routes):
+    assert asyncio.run(architect_agent.plan_review("+x", files)) == routes
+
+
+def test_clean_review_comment_says_so():
+    body = format_as_github_comment([AgentResult(agent_name="security", findings=[])])
+    assert "No issues found" in body
+
+
+# ─── Repair loop (simulated sandbox) ───
+
+def _repair(monkeypatch, tmp_path, passes_on):
+    """Run the real retry loop against a fake sandbox whose tests pass on attempt `passes_on`."""
+    (tmp_path / "app.py").write_text("x = eval(y)\n", encoding="utf-8")
+    log = {"created": 0, "cleaned": 0, "errors_seen": []}
+
+    class Result:
+        def __init__(self, ok):
+            self.passed, self.exit_code, self.stderr = ok, 0 if ok else 1, ""
+            self.stdout = "1 passed" if ok else f"FAILED attempt {log['created']}"
+
+    class FakeDocker:
+        async def is_available(self):
+            return True
+
+        async def create_sandbox(self, path):
+            log["created"] += 1
+            return f"box{log['created']}"
+
+        async def apply_patch(self, box, patch):
+            return True
+
+        async def run_tests(self, box, command):
+            return Result(log["created"] == passes_on)
+
+        async def cleanup(self, box):
+            log["cleaned"] += 1
+
+    async def fake_fix(previous_errors=None, **kwargs):
+        log["errors_seen"].append(list(previous_errors or []))
+        return {"patch": "patch", "explanation": "e", "confidence": 0.9}
+
+    monkeypatch.setattr(repair_runner, "docker_runner", FakeDocker())
+    monkeypatch.setattr(repair_runner.repair_agent, "generate_fix", fake_fix)
+    monkeypatch.setattr(repair_runner, "_validate_patch_or_error", lambda p, *a: (True, "", p))
+    finding = Finding(file="app.py", line=1, severity=Severity.CRITICAL, category="code-injection", title="eval",
+                      explanation="x", suggested_fix="", confidence=0.9, evidence="x = eval(y)")
+    result = asyncio.run(repair_runner.run_repair(
+        finding=finding, diff="", finding_index=0, project_path=str(tmp_path), changed_files=["app.py"]))
+    return result, log
+
+
+def test_repair_retries_with_the_test_output_until_tests_pass(monkeypatch, tmp_path):
+    result, log = _repair(monkeypatch, tmp_path, passes_on=2)
+    assert result.status == RepairStatus.SUCCEEDED and result.attempts_taken == 2
+    assert "FAILED attempt 1" in log["errors_seen"][1][0]
+    assert log["created"] == log["cleaned"] == 2
+
+
+def test_repair_stops_after_three_attempts_and_cleans_up(monkeypatch, tmp_path):
+    result, log = _repair(monkeypatch, tmp_path, passes_on=99)
+    assert result.status == RepairStatus.FAILED and result.attempts_taken == 3
+    assert log["created"] == log["cleaned"] == 3
