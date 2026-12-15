@@ -22,6 +22,7 @@ Line numbers in expected.json refer to the file in after/.
 from __future__ import annotations
 
 import argparse
+import re
 import asyncio
 import difflib
 import hashlib
@@ -44,6 +45,8 @@ if str(ORCH_ROOT) not in sys.path:
     sys.path.insert(0, str(ORCH_ROOT))
 
 from eval.scoring import CaseScore, Counts, Expected, Predicted, score_case  # noqa: E402
+
+_AUTH_ERROR = re.compile(r"\b401\b|invalid[_ ]api[_ ]key|authentication", re.I)
 
 AGENT_PROMPT_KEYS = ["security", "performance", "code_quality", "repair"]
 STATIC_ENABLED = True
@@ -337,6 +340,10 @@ async def main_async(args: argparse.Namespace) -> int:
     if not settings.llm_api_key:
         print("LLM_API_KEY is not set — run `pulse init` or export it (use --dry-run to only validate cases).")
         return 1
+    from app.integrations.llm_client import DEFAULT_MODELS
+    model = settings.llm_model or DEFAULT_MODELS.get(settings.llm_provider, "?")
+    print(f"Provider: {settings.llm_provider}, model: {model} "
+          "(change with --provider / --model or LLM_PROVIDER / LLM_MODEL)")
 
     if args.no_static:
         import app.graph.builder as builder
@@ -349,16 +356,30 @@ async def main_async(args: argparse.Namespace) -> int:
 
     sem = asyncio.Semaphore(args.concurrency)
 
-    async def guarded(case: Case) -> CaseRun:
+    rejected: list[str] = []
+
+    async def guarded(case: Case) -> CaseRun | None:
         async with sem:
+            if rejected:  # the key was refused: don't send every case to fail the same way
+                return None
             print(f"  running {case.id}...")
-            return await run_case(case)
+            run = await run_case(case)
+            if run.errors and len(run.errors) == len(run.agents_run) and all(
+                _AUTH_ERROR.search(e) for e in run.errors
+            ):
+                rejected.append(run.errors[0])
+            return run
 
     runs: list[CaseRun] = []
     for i in range(args.repeat):
         if args.repeat > 1:
             print(f"  -- repeat {i + 1}/{args.repeat}")
-        batch = await asyncio.gather(*(guarded(c) for c in cases))
+        batch = [b for b in await asyncio.gather(*(guarded(c) for c in cases)) if b is not None]
+        if rejected:
+            print(f"\nStopped: the {settings.llm_provider} API rejected the key, so no result was saved.\n"
+                  f"  {rejected[0][:200]}\n"
+                  "  Check that the key belongs to this provider (--provider anthropic|openai|groq).")
+            return 1
         if args.repeat > 1:
             for run in batch:
                 run.label = f"{run.case.id}#{i + 1}"
@@ -378,6 +399,9 @@ async def main_async(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the Pulse agent benchmark.")
     parser.add_argument("--cases", help="only run cases whose id contains this text")
+    parser.add_argument("--provider", choices=["anthropic", "openai", "groq"],
+                        help="LLM provider (overrides LLM_PROVIDER, .pulse/config.json and .env)")
+    parser.add_argument("--model", help="model id (default: the provider's default model)")
     parser.add_argument("--split", choices=SPLITS,
                         help="only tune cases (for prompt work) or only held-out report cases")
     parser.add_argument("--dry-run", action="store_true", help="validate cases without calling the LLM")
@@ -391,6 +415,11 @@ def main() -> None:
     parser.add_argument("--use-cache", action="store_true",
                         help="allow cached LLM replies (off by default so repeats measure real variation)")
     args = parser.parse_args()
+    # Set before app.config is imported: environment variables win over .env
+    if args.provider:
+        os.environ["LLM_PROVIDER"] = args.provider
+    if args.model:
+        os.environ["LLM_MODEL"] = args.model
     if not args.use_cache:
         os.environ["PULSE_LLM_CACHE"] = "0"
     # Windows consoles default to cp1252 and choke on arrows/dashes in output

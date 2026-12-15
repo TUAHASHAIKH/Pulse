@@ -16,6 +16,7 @@ python -m eval.run_eval --min-f1 0.7     # exit 1 below this F1 (for CI)
 python -m eval.run_eval --no-static      # same cases without the static-analysis stage
 python -m eval.run_eval --repeat 3       # LLM output varies: sum counts over 3 runs
 python -m eval.run_eval --split report --repeat 3   # the held-out result to report
+python -m eval.run_eval --provider anthropic  # pick the provider; .env may set another one
 ```
 
 ## Tune and report split
