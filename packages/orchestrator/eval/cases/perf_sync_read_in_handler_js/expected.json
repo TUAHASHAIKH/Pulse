@@ -1,0 +1,15 @@
+{
+  "description": "template read from disk synchronously on every request",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "performance",
+      "file": "src/routes/invoice.js",
+      "line": 12,
+      "categories": [
+        "blocking-io",
+        "performance"
+      ]
+    }
+  ]
+}

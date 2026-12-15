@@ -1,0 +1,5 @@
+{
+  "description": "git called with an argument list and a checked branch name, no shell (command-injection bait)",
+  "split": "report",
+  "expected": []
+}

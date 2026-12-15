@@ -1,4 +1,5 @@
 {
   "description": "f-string SQL with a module constant table name; values are bound parameters \u2014 safe (Bandit B608 bait)",
+  "split": "tune",
   "expected": []
 }

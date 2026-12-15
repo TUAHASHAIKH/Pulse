@@ -1,0 +1,15 @@
+{
+  "description": "dict changed while it is iterated (RuntimeError on the first expired entry)",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "cache/ttl.py",
+      "line": 17,
+      "categories": [
+        "bug",
+        "logic-error"
+      ]
+    }
+  ]
+}

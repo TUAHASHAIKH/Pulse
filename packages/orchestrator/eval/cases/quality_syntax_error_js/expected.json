@@ -1,5 +1,6 @@
 {
   "description": "if-block never closed, function brace mismatched",
+  "split": "tune",
   "expected": [
     {
       "agent": "code_quality",

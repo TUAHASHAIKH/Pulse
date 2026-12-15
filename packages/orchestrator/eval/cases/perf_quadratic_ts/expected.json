@@ -1,5 +1,6 @@
 {
   "description": "O(n*m) membership check while merging two lists",
+  "split": "tune",
   "expected": [
     {
       "agent": "performance",

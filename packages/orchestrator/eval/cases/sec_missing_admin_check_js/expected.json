@@ -1,0 +1,15 @@
+{
+  "description": "new admin route added without the requireAdmin middleware the others use",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "src/routes/admin.js",
+      "line": 18,
+      "categories": [
+        "missing-auth",
+        "broken-access-control"
+      ]
+    }
+  ]
+}

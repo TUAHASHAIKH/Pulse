@@ -1,0 +1,15 @@
+{
+  "description": "page slice ends one item early, so the last item of every page is lost",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "catalog/paging.py",
+      "line": 16,
+      "categories": [
+        "bug",
+        "logic-error"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "description": "list default argument is shared between calls, so tags leak across posts",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "blog/tags.py",
+      "line": 1,
+      "categories": [
+        "bug",
+        "logic-error",
+        "anti-pattern"
+      ]
+    }
+  ]
+}

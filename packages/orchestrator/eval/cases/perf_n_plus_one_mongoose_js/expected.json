@@ -1,0 +1,15 @@
+{
+  "description": "one author query per post inside a loop",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "performance",
+      "file": "src/routes/feed.js",
+      "line": 11,
+      "categories": [
+        "n-plus-one",
+        "performance"
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 {
   "description": "one query per order inside a loop",
+  "split": "tune",
   "expected": [
     {
       "agent": "performance",

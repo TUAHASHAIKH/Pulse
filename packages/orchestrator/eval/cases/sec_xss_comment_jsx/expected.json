@@ -1,0 +1,14 @@
+{
+  "description": "comment body from other users rendered as raw HTML",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "src/components/CommentList.jsx",
+      "line": 16,
+      "categories": [
+        "xss"
+      ]
+    }
+  ]
+}

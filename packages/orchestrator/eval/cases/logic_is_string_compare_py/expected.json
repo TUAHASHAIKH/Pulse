@@ -1,0 +1,15 @@
+{
+  "description": "string compared with `is`, which checks identity, not equality",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "billing/invoices.py",
+      "line": 7,
+      "categories": [
+        "bug",
+        "logic-error"
+      ]
+    }
+  ]
+}

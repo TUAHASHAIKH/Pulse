@@ -1,0 +1,15 @@
+{
+  "description": "scores sorted with the default sort, which compares them as strings",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "src/leaderboard.js",
+      "line": 3,
+      "categories": [
+        "bug",
+        "logic-error"
+      ]
+    }
+  ]
+}

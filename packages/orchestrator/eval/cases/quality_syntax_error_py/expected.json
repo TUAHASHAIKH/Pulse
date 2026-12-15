@@ -1,5 +1,6 @@
 {
   "description": "missing colon after a function signature",
+  "split": "tune",
   "expected": [
     {
       "agent": "code_quality",

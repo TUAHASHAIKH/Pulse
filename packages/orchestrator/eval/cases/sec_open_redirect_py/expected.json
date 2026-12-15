@@ -1,0 +1,14 @@
+{
+  "description": "login redirects to the unchecked ?next= parameter",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "app/routes/login.py",
+      "line": 17,
+      "categories": [
+        "open-redirect"
+      ]
+    }
+  ]
+}

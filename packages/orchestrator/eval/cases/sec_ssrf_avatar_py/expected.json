@@ -1,0 +1,15 @@
+{
+  "description": "server fetches any URL the user gives as an avatar",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "app/routes/profile.py",
+      "line": 14,
+      "categories": [
+        "ssrf",
+        "missing-validation"
+      ]
+    }
+  ]
+}

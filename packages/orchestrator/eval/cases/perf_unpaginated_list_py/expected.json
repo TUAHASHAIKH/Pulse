@@ -1,0 +1,16 @@
+{
+  "description": "admin endpoint returns every order in the table",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "performance",
+      "file": "shop/api/orders.py",
+      "line": 12,
+      "categories": [
+        "missing-pagination",
+        "unbounded-query",
+        "performance"
+      ]
+    }
+  ]
+}

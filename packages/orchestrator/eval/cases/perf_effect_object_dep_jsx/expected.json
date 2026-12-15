@@ -1,0 +1,16 @@
+{
+  "description": "effect depends on an object rebuilt on every render, so it refetches on every render",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "performance",
+      "file": "src/pages/Orders.jsx",
+      "line": 10,
+      "categories": [
+        "re-render",
+        "unnecessary-computation",
+        "performance"
+      ]
+    }
+  ]
+}

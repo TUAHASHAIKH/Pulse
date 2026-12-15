@@ -1,0 +1,15 @@
+{
+  "description": "uploaded session file is unpickled (remote code execution)",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "app/routes/sessions.py",
+      "line": 15,
+      "categories": [
+        "unsafe-deserialization",
+        "code-injection"
+      ]
+    }
+  ]
+}

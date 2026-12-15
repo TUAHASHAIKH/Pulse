@@ -1,0 +1,15 @@
+{
+  "description": "new lookup by customerEmail on a large collection with no index on that field",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "performance",
+      "file": "src/models/Order.js",
+      "line": 14,
+      "categories": [
+        "missing-index",
+        "performance"
+      ]
+    }
+  ]
+}

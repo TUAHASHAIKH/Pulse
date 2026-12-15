@@ -1,5 +1,6 @@
 {
   "description": "live Stripe key committed to source, replacing an env lookup",
+  "split": "tune",
   "expected": [
     {
       "agent": "security",

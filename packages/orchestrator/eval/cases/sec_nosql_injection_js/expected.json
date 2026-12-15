@@ -1,0 +1,15 @@
+{
+  "description": "login passes req.body fields straight into a Mongo query ({$ne: null} logs in as anyone)",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "src/routes/auth.js",
+      "line": 9,
+      "categories": [
+        "nosql-injection",
+        "missing-validation"
+      ]
+    }
+  ]
+}

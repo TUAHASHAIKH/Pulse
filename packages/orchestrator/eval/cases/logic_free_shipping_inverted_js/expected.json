@@ -1,0 +1,15 @@
+{
+  "description": "free shipping given to orders below the threshold instead of above it",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "src/checkout/shipping.js",
+      "line": 9,
+      "categories": [
+        "bug",
+        "logic-error"
+      ]
+    }
+  ]
+}

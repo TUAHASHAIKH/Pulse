@@ -1,0 +1,14 @@
+{
+  "description": "passwords hashed with unsalted MD5 when the user signs up",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "accounts/service.py",
+      "line": 10,
+      "categories": [
+        "weak-crypto"
+      ]
+    }
+  ]
+}

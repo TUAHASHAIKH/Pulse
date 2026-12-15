@@ -1,5 +1,6 @@
 {
   "description": "f-string SQL query built from a function argument",
+  "split": "tune",
   "expected": [
     {
       "agent": "security",

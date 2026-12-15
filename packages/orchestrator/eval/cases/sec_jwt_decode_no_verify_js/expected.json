@@ -1,0 +1,16 @@
+{
+  "description": "auth middleware decodes the JWT without checking its signature",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "src/middleware/requireUser.js",
+      "line": 9,
+      "categories": [
+        "insecure-auth",
+        "missing-auth",
+        "broken-access-control"
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 {
   "description": "query parameter interpolated into a shell command",
+  "split": "tune",
   "expected": [
     {
       "agent": "security",

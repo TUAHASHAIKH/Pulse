@@ -1,0 +1,16 @@
+{
+  "description": "polling interval started in an effect and never cleared",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "performance",
+      "file": "src/components/LivePrice.jsx",
+      "line": 8,
+      "categories": [
+        "memory-leak",
+        "resource-leak",
+        "performance"
+      ]
+    }
+  ]
+}

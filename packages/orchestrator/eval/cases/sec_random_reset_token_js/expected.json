@@ -1,0 +1,15 @@
+{
+  "description": "password reset token made with Math.random",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "security",
+      "file": "src/services/passwordReset.js",
+      "line": 7,
+      "categories": [
+        "insecure-randomness",
+        "insecure-auth"
+      ]
+    }
+  ]
+}

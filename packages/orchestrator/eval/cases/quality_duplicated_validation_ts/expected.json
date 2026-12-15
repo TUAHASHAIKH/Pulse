@@ -1,0 +1,15 @@
+{
+  "description": "billing validation copied from shipping validation instead of shared",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "src/checkout/validate.ts",
+      "line": 19,
+      "categories": [
+        "code-duplication",
+        "maintainability"
+      ]
+    }
+  ]
+}

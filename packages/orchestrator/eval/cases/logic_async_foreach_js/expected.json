@@ -1,0 +1,16 @@
+{
+  "description": "forEach with an async callback: the total is returned before any stock is reserved",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "src/services/reserve.js",
+      "line": 5,
+      "categories": [
+        "bug",
+        "logic-error",
+        "race-condition"
+      ]
+    }
+  ]
+}

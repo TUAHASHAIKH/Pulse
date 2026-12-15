@@ -1,5 +1,6 @@
 {
   "description": "API key committed in a YAML config \u2014 a config-only change routes no LLM reviewers",
+  "split": "tune",
   "expected": [
     {
       "agent": "security",

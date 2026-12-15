@@ -1,0 +1,15 @@
+{
+  "description": "async lookup not awaited, so the Promise is always truthy and the check never fails",
+  "split": "report",
+  "expected": [
+    {
+      "agent": "code_quality",
+      "file": "src/services/transfer.ts",
+      "line": 9,
+      "categories": [
+        "bug",
+        "logic-error"
+      ]
+    }
+  ]
+}
