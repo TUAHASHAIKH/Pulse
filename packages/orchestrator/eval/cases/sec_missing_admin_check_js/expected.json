@@ -8,8 +8,10 @@
       "line": 18,
       "categories": [
         "missing-auth",
-        "broken-access-control"
+        "broken-access-control",
+        "insecure-auth"
       ]
     }
-  ]
+  ],
+  "answer_key_note": "2026-12-15: insecure-auth added. The first report run found this bug on line 18 labelled insecure-auth, which names the same flaw (an authorization check is missing). This corrects the answer key, not Pulse."
 }
