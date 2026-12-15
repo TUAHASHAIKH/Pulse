@@ -173,3 +173,21 @@ def test_wording_rule_does_not_merge_within_one_agent():
         sources={JWT_FILE: JWT_SOURCE},
     )
     assert len(out["code_quality"]) == 2
+
+
+def test_kept_finding_remembers_the_category_of_the_removed_copy():
+    out = run(
+        ("security", [jf("JWT decoded without signature verification", "insecure-auth", 9,
+                         "+  const payload = jwt.decode(token);", Severity.CRITICAL)]),
+        ("code_quality", [jf("JWT is decoded but its signature is never verified", "bug", 10)]),
+        sources={JWT_FILE: JWT_SOURCE},
+    )
+    assert out["security"][0].also_categories == ["bug"]
+
+
+def test_same_category_is_not_repeated():
+    out = run(
+        ("security", [f("SQL injection in search_users", "sql-injection", SQL_EVIDENCE, severity=Severity.CRITICAL)]),
+        ("code_quality", [f("SQL built with an f-string (injection)", "sql-injection", SQL_EVIDENCE)]),
+    )
+    assert out["security"][0].also_categories == []

@@ -7,7 +7,8 @@ precision / recall / F1 overall, per agent and per case.
 A prediction matches an expectation when:
   - the file matches (exact path, or same basename), AND
   - |predicted line - expected line| <= expected.line_tolerance (default 3), AND
-  - the predicted category is one of expected.categories
+  - the predicted category is one of expected.categories, or a category
+    that a copy merged into it by dedup used (Finding.also_categories)
 Each expectation can be matched at most once (greedy, closest line first).
 Unmatched predictions are false positives; unmatched expectations are false negatives.
 """
@@ -50,6 +51,7 @@ class Predicted:
     category: str
     severity: str = ""
     title: str = ""
+    also_categories: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -103,7 +105,7 @@ def _matches(e: Expected, p: Predicted) -> bool:
     return (
         _same_file(e.file, p.file)
         and abs(e.line - p.line) <= e.line_tolerance
-        and p.category.lower() in e.categories
+        and any(c.lower() in e.categories for c in [p.category, *p.also_categories])
     )
 
 

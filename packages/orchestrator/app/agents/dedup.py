@@ -401,12 +401,16 @@ def _is_file_deletion(finding: Finding) -> bool:
 
 
 def _absorb(winner: Finding, winner_agent: str, loser: Finding, loser_agent: str) -> Finding:
-    """The kept finding remembers who else reported it and their tool rule."""
+    """The kept finding remembers who else reported it, how they named it and their tool rule."""
     reporters = list(winner.also_reported_by)
     for agent in [loser_agent, *loser.also_reported_by]:
         if agent != winner_agent and agent not in reporters:
             reporters.append(agent)
-    update: dict = {"also_reported_by": reporters}
+    categories = list(winner.also_categories)
+    for category in [loser.category, *loser.also_categories]:
+        if category.lower() != winner.category.lower() and category not in categories:
+            categories.append(category)
+    update: dict = {"also_reported_by": reporters, "also_categories": categories}
     if not winner.rule_id and loser.rule_id:
         update["rule_id"] = loser.rule_id
     if (loser.confidence or 0) > (winner.confidence or 0):

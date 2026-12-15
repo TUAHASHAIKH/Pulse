@@ -210,7 +210,7 @@ async def run_case(case: Case) -> CaseRun:
     predicted = [
         Predicted(
             agent=r.agent_name, file=f.file, line=f.line, category=f.category,
-            severity=f.severity.value, title=f.title,
+            severity=f.severity.value, title=f.title, also_categories=list(f.also_categories),
         )
         for r in final for f in r.findings
     ]

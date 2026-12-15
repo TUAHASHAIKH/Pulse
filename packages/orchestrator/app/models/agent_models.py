@@ -177,6 +177,11 @@ class Finding(BaseModel):
         default_factory=list,
         description="Other agents that reported the same issue (their copies were removed by dedup)"
     )
+    also_categories: list[str] = Field(
+        default_factory=list,
+        description="Categories the removed copies used, when they differ from this one's "
+                    "(security said 'missing-validation', code quality said 'bug')"
+    )
     related_group: Optional[str] = Field(
         default=None,
         description="Shared by different findings on the same lines (e.g. 'app/users.py:9-11'); "

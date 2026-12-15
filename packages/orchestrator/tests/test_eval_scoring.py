@@ -58,3 +58,20 @@ def test_fatal_errors_stop_the_run():
     assert _fatal_error([key, key]) == "key"
     assert _fatal_error([limit, "reply has no 'findings' list"]) is None
     assert _fatal_error([]) is None
+
+
+def test_category_of_a_merged_copy_counts():
+    """Pilot 15 Dec: the missing await was kept as security/missing-validation; code quality had said 'bug'."""
+    expected = [Expected(agent="code_quality", file="src/services/transfer.ts", line=9, categories=["bug", "logic-error"])]
+    merged = Predicted(agent="security", file="src/services/transfer.ts", line=10,
+                       category="missing-validation", also_categories=["bug"])
+    s = score_case(expected, [merged])
+    assert (s.overall.tp, s.overall.fp, s.overall.fn) == (1, 0, 0)
+
+
+def test_unrelated_merged_category_does_not_count():
+    expected = [Expected(agent="code_quality", file="src/services/transfer.ts", line=9, categories=["bug"])]
+    merged = Predicted(agent="security", file="src/services/transfer.ts", line=10,
+                       category="missing-validation", also_categories=["error-handling"])
+    s = score_case(expected, [merged])
+    assert (s.overall.tp, s.overall.fp, s.overall.fn) == (0, 1, 1)
