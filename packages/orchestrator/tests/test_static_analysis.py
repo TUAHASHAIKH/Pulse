@@ -182,3 +182,37 @@ def test_merge_creates_result_for_agent_that_did_not_run():
     merged = merge_static_findings([], [_sf(agent="security")])
     assert [r.agent_name for r in merged] == ["security"]
     assert len(merged[0].findings) == 1
+
+
+def _bandit_md5(category="security"):
+    return StaticFinding(
+        tool="bandit", rule_id="B324", agent="security", category=category,
+        severity=Severity.CRITICAL, confidence=0.9, file="accounts/service.py", line=10,
+        message="Use of weak MD5 hash for security. Consider usedforsecurity=False", auto_report=True,
+    )
+
+
+def _agent_md5():
+    return Finding(file="accounts/service.py", line=10, severity=Severity.CRITICAL, category="weak-crypto",
+                   title="Passwords hashed with unsalted MD5", explanation="", confidence=0.9)
+
+
+def test_bandit_md5_is_named_weak_crypto():
+    from app.static_analysis.tools import BANDIT_CATEGORIES
+    assert BANDIT_CATEGORIES["B324"] == BANDIT_CATEGORIES["B303"] == "weak-crypto"
+
+
+def test_generic_tool_category_matches_agent_finding_by_wording():
+    """Pilot 15 Dec: bandit's MD5 warning (category 'security') was added next to the agent's weak-crypto finding."""
+    results = [AgentResult(agent_name="security", findings=[_agent_md5()], summary="")]
+    merged = merge_static_findings(results, [_bandit_md5()])
+    assert len(merged[0].findings) == 1
+    assert merged[0].findings[0].rule_id == "bandit:B324"
+
+
+def test_generic_tool_category_without_shared_words_is_still_added():
+    other = Finding(file="accounts/service.py", line=10, severity=Severity.WARNING, category="missing-validation",
+                    title="Email is not validated before saving", explanation="", confidence=0.8)
+    results = [AgentResult(agent_name="security", findings=[other], summary="")]
+    merged = merge_static_findings(results, [_bandit_md5()])
+    assert len(merged[0].findings) == 2

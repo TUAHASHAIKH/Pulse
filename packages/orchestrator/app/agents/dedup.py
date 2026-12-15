@@ -92,6 +92,8 @@ def _normalize_title(title: str) -> set[str]:
         "by", "at", "this", "that", "it", "its", "but", "as", "if",
         "no", "every", "all", "each", "can", "could", "should", "would",
         "has", "have", "had", "do", "does", "did", "will", "shall",
+        # words every finding uses; they say nothing about which bug it is
+        "missing", "without", "lacks", "never", "unhandled", "possible", "potential", "risk",
     }
     words = set(re.findall(r"[a-z0-9]+", title.lower()))
     return words - stop_words
@@ -190,6 +192,7 @@ def _extract_code_identifiers(finding: Finding) -> set[str]:
         'Actually', 'Raw', 'State', 'Update', 'Value', 'Array', 'Incorrectly',
         'Downstream', 'Pipeline', 'Aggregate', 'Nested', 'Loop', 'Outer', 'Inner',
         'Filter', 'Sort', 'Map', 'Object', 'Function', 'Return', 'Callback',
+        'Missing', 'Without', 'Never', 'Unhandled', 'Possible', 'Potential',
     }
     idents -= noise
 
@@ -268,16 +271,57 @@ def _same_problem(a: Finding, b: Finding) -> bool:
     return _code_ident_similarity(a, b) >= CODE_IDENT_SIMILARITY_THRESHOLD
 
 
+# ─── Cross-agent wording ───
+
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+STEM_LENGTH = 5               # "verified" / "verification" -> "verif"
+CROSS_AGENT_OVERLAP = 0.4     # share of the shorter title's stems
+CROSS_AGENT_MIN_SHARED = 2
+_STOP_STEMS = {w[:STEM_LENGTH] for w in (
+    "an the in on of to for is are was were be been and or not with from by at this that it its "
+    "but as if no every all each can could should would has have had do does did will shall "
+    "when into than then there their "
+    # words every finding uses; they say nothing about which bug it is
+    "missing without lacks lacking never unhandled issue possible potential risk via using used"
+).split()}
+
+
+def _title_stems(title: str) -> set[str]:
+    """Title words cut to a common stem; `requireAdmin` counts as require + admin."""
+    words = re.findall(r"[a-z0-9]+", _CAMEL_BOUNDARY.sub(" ", title).lower())
+    return {w[:STEM_LENGTH] for w in words if len(w) > 1} - _STOP_STEMS
+
+
+def _same_issue_across_agents(a: Finding, b: Finding) -> bool:
+    """
+    Two agents at the same place often name one bug in their own words and
+    category ("JWT decoded without signature verification", insecure-auth,
+    vs "JWT is decoded but its signature is never verified", bug). They are
+    the same issue when most of the shorter title's key words are shared.
+    """
+    sa, sb = _title_stems(a.title), _title_stems(b.title)
+    if not sa or not sb:
+        return False
+    shared = len(sa & sb)
+    return shared >= CROSS_AGENT_MIN_SHARED and shared / min(len(sa), len(sb)) >= CROSS_AGENT_OVERLAP
+
+
 def _is_duplicate(
     a: Finding,
     b: Finding,
     place_a: _Place | None = None,
     place_b: _Place | None = None,
+    cross_agent: bool = False,
 ) -> bool:
-    """Same file, same code, same problem. Places default to the reported lines."""
+    """
+    Same file, same code, same problem. Places default to the reported lines.
+    Findings from two different agents also match on shared title wording.
+    """
     pa = place_a or _place(a, None)
     pb = place_b or _place(b, None)
-    return _same_place(a, pa, b, pb) and _same_problem(a, b)
+    if not _same_place(a, pa, b, pb):
+        return False
+    return _same_problem(a, b) or (cross_agent and _same_issue_across_agents(a, b))
 
 
 def _get_domain_owner(finding: Finding) -> str | None:
@@ -420,9 +464,9 @@ def deduplicate_findings(
                 a, b = kept[ka], kept[kb]
                 if a is None or b is None:
                     continue
-                if not _is_duplicate(a, b, places[ka], places[kb]):
-                    continue
                 agent_a, agent_b = results[ka[0]].agent_name, results[kb[0]].agent_name
+                if not _is_duplicate(a, b, places[ka], places[kb], cross_agent=agent_a != agent_b):
+                    continue
                 winner, _ = _pick_winner(a, agent_a, b, agent_b)
                 if winner is a:
                     kept[ka] = _absorb(a, agent_a, b, agent_b)

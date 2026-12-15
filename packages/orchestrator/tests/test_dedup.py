@@ -119,3 +119,57 @@ def test_is_file_deletion_needs_the_file_itself_as_the_object():
     ]
     assert all(_is_file_deletion(x) for x in deletes)
     assert not any(_is_file_deletion(x) for x in keeps)
+
+
+# ─── Same bug, different words and categories, two agents (pilot 15 Dec) ───
+
+JWT_SOURCE = "\n".join([
+    "const jwt = require('jsonwebtoken');",                 # 1
+    "",                                                     # 2
+    "module.exports = function requireUser(req, res, next) {",  # 3
+    "  const header = req.headers.authorization || '';",    # 4
+    "  const token = header.replace('Bearer ', '');",       # 5
+    "  if (!token) {",                                      # 6
+    "    return res.status(401).end();",                    # 7
+    "  }",                                                  # 8
+    "  const payload = jwt.decode(token);",                 # 9
+    "  req.user = { id: payload.sub, role: payload.role };",  # 10
+    "  next();",                                            # 11
+    "};",                                                   # 12
+])
+JWT_FILE = "src/middleware/requireUser.js"
+
+
+def jf(title, category, line, evidence="", severity=Severity.WARNING):
+    return Finding(file=JWT_FILE, line=line, severity=severity, category=category, title=title,
+                   explanation="", confidence=0.8, evidence=evidence)
+
+
+def test_same_bug_in_other_words_from_two_agents_is_kept_once():
+    out = run(
+        ("security", [jf("JWT decoded without signature verification", "insecure-auth", 9,
+                         "+  const payload = jwt.decode(token);", Severity.CRITICAL)]),
+        ("code_quality", [jf("JWT is decoded but its signature is never verified", "bug", 10)]),
+        sources={JWT_FILE: JWT_SOURCE},
+    )
+    assert len(out["security"]) == 1 and out["code_quality"] == []
+    assert out["security"][0].also_reported_by == ["code_quality"]
+
+
+def test_different_bugs_sharing_one_word_stay_apart():
+    out = run(
+        ("performance", [jf("Missing index on email lookup", "missing-index", 9)]),
+        ("security", [jf("Missing validation of email", "missing-validation", 9)]),
+        sources={JWT_FILE: JWT_SOURCE},
+    )
+    assert len(out["performance"]) == 1 and len(out["security"]) == 1
+
+
+def test_wording_rule_does_not_merge_within_one_agent():
+    out = run(
+        ("code_quality", [jf("Token payload role", "logic-error", 10),
+                          jf("Role from the token payload is copied into the session, the audit log "
+                             "and the response headers", "bug", 10)]),
+        sources={JWT_FILE: JWT_SOURCE},
+    )
+    assert len(out["code_quality"]) == 2

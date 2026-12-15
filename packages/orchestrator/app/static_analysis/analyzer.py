@@ -166,12 +166,29 @@ def format_signals(findings: list[StaticFinding], agent: str) -> str:
 _BACKTICK_IDENT = re.compile(r"`([A-Za-z_][A-Za-z0-9_\.]*)`")
 
 
+# A tool rule with no specific mapping lands in its agent's catch-all bucket.
+_GENERIC_CATEGORIES = {"security", "performance", "code_quality", "quality"}
+_WORD = re.compile(r"[a-z0-9]{3,}")
+_MESSAGE_FILLER = {
+    "use", "used", "using", "for", "the", "and", "consider", "false", "true", "may", "possible",
+    "security", "issue", "detected", "found", "call", "function", "code", "this", "with",
+}
+
+
+def _shares_terms(message: str, text: str) -> bool:
+    """The tool's message and the finding name the same thing (md5, pickle, verify...)."""
+    terms = set(_WORD.findall(message.lower())) - _MESSAGE_FILLER
+    return bool(terms & set(_WORD.findall(text.lower())))
+
+
 def _same_issue(sf: StaticFinding, f: Finding) -> bool:
     """
     Does an LLM finding describe the same issue as a tool result?
     Same category, or it names the identifier the tool complained about
     (ruff: "Undefined name `total`"). Proximity alone is NOT enough: a
-    nearby finding may be about something else entirely.
+    nearby finding may be about something else entirely. When the tool's
+    category is only a catch-all ("security"), a shared term in the tool's
+    message and the finding ("MD5") is enough.
     """
     if f.category.lower() == sf.category:
         return True
@@ -179,6 +196,8 @@ def _same_issue(sf: StaticFinding, f: Finding) -> bool:
     for ident in _BACKTICK_IDENT.findall(sf.message):
         if re.search(rf"(?<![A-Za-z0-9_]){re.escape(ident)}(?![A-Za-z0-9_])", text):
             return True
+    if sf.category in _GENERIC_CATEGORIES and _shares_terms(sf.message, text):
+        return True
     return False
 
 

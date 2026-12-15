@@ -124,6 +124,8 @@ BANDIT_CATEGORIES: dict[str, str] = {
     **{t: "hardcoded-secret" for t in ("B105", "B106", "B107")},
     **{t: "unsafe-deserialization" for t in ("B301", "B302", "B403", "B506", "B614")},
     "B201": "info-disclosure",
+    # md5/sha1 and weak ciphers: the same name the Security Agent uses
+    **{t: "weak-crypto" for t in ("B303", "B304", "B305", "B324", "B413")},
     "B501": "security", "B502": "security", "B503": "security", "B504": "security",
 }
 # Too noisy for review hints
