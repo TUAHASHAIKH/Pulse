@@ -47,6 +47,22 @@ if str(ORCH_ROOT) not in sys.path:
 from eval.scoring import CaseScore, Counts, Expected, Predicted, score_case  # noqa: E402
 
 _AUTH_ERROR = re.compile(r"\b401\b|invalid[_ ]api[_ ]key|authentication", re.I)
+# Spending caps and exhausted credit: every later call fails the same way.
+_LIMIT_ERROR = re.compile(
+    r"usage limits|spend(ing)? limit|credit balance is too low|insufficient[_ ]quota|exceeded your current quota",
+    re.I,
+)
+
+
+def _fatal_error(errors: list[str]) -> str | None:
+    """'key' or 'limit' when every agent of a case failed for that reason, else None."""
+    if not errors:
+        return None
+    if all(_AUTH_ERROR.search(e) for e in errors):
+        return "key"
+    if all(_LIMIT_ERROR.search(e) for e in errors):
+        return "limit"
+    return None
 
 AGENT_PROMPT_KEYS = ["security", "performance", "code_quality", "repair"]
 STATIC_ENABLED = True
@@ -356,18 +372,16 @@ async def main_async(args: argparse.Namespace) -> int:
 
     sem = asyncio.Semaphore(args.concurrency)
 
-    rejected: list[str] = []
+    rejected: list[tuple[str, str]] = []  # (key or limit, first error)
 
     async def guarded(case: Case) -> CaseRun | None:
         async with sem:
-            if rejected:  # the key was refused: don't send every case to fail the same way
+            if rejected:  # key refused or limit reached: every later case would fail the same way
                 return None
             print(f"  running {case.id}...")
             run = await run_case(case)
-            if run.errors and len(run.errors) == len(run.agents_run) and all(
-                _AUTH_ERROR.search(e) for e in run.errors
-            ):
-                rejected.append(run.errors[0])
+            if len(run.errors) == len(run.agents_run) and (kind := _fatal_error(run.errors)):
+                rejected.append((kind, run.errors[0]))
             return run
 
     runs: list[CaseRun] = []
@@ -376,9 +390,21 @@ async def main_async(args: argparse.Namespace) -> int:
             print(f"  -- repeat {i + 1}/{args.repeat}")
         batch = [b for b in await asyncio.gather(*(guarded(c) for c in cases)) if b is not None]
         if rejected:
-            print(f"\nStopped: the {settings.llm_provider} API rejected the key, so no result was saved.\n"
-                  f"  {rejected[0][:200]}\n"
-                  "  Check that the key belongs to this provider (--provider anthropic|openai|groq).")
+            kind, message = rejected[0]
+            if kind == "key":
+                print(f"\nStopped: the {settings.llm_provider} API rejected the key.\n"
+                      f"  {message[:200]}\n"
+                      "  Check that the key belongs to this provider (--provider anthropic|openai|groq).")
+            else:
+                print(f"\nStopped: the {settings.llm_provider} account has reached its usage limit.\n"
+                      f"  {message[:200]}\n"
+                      "  Raise the limit in the provider's console, or wait until it resets.")
+            if not runs:
+                print("  No result was saved.")
+                return 1
+            # Keep the repeats that finished cleanly; drop the one that was cut off.
+            print(f"  Saving only the {i} complete repeat(s); repeat {i + 1} was cut off.")
+            report(list(runs), Path(args.out) if args.out else RESULTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}.json")
             return 1
         if args.repeat > 1:
             for run in batch:

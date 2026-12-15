@@ -47,3 +47,14 @@ def test_pilot_has_40_cases_split_into_tune_and_report():
         kinds[c.id.split("_")[0]] = kinds.get(c.id.split("_")[0], 0) + 1
     assert kinds == {"sec": 14, "perf": 8, "logic": 8, "quality": 4, "clean": 6}
     assert len(load_cases(split="tune")) == 13 and len(load_cases(split="report")) == 27
+
+
+def test_fatal_errors_stop_the_run():
+    from eval.run_eval import _fatal_error
+    limit = ("Security Agent failed: Error code: 400 - {'type': 'invalid_request_error', 'message': "
+             "'You have reached your specified API usage limits. You will regain access on 2027-01-01'}")
+    key = "Code_Quality Agent failed: Error code: 401 - invalid x-api-key"
+    assert _fatal_error([limit, limit, limit]) == "limit"
+    assert _fatal_error([key, key]) == "key"
+    assert _fatal_error([limit, "reply has no 'findings' list"]) is None
+    assert _fatal_error([]) is None
