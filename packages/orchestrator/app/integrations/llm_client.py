@@ -47,7 +47,12 @@ DEFAULT_MAX_TOKENS = 8192
 
 # Keys a model sometimes wraps its whole answer in, e.g. Claude's tool call
 # arriving as {"input": {"findings": [...]}} instead of {"findings": [...]}.
-_WRAPPER_KEYS = ("input", "parameters", "arguments", "result", "output", "response", "data")
+_WRAPPER_KEYS = (
+    "input", "inputs", "parameters", "arguments", "result", "output", "response", "data", "json",
+)
+# Labels a model sometimes puts next to the wrapper ({"file": ..., "input": {...}});
+# they carry no answer, so they are dropped when the rest is a single wrapper.
+_LABEL_KEYS = ("file", "path", "name", "tool", "type")
 
 
 def merge_tool_calls(calls: list) -> dict | list:
@@ -78,7 +83,14 @@ def unwrap_reply(value):
     answer), so a real answer is never changed.
     """
     for _ in range(3):
-        if not isinstance(value, dict) or len(value) != 1:
+        if not isinstance(value, dict):
+            return value
+        if len(value) > 1:
+            rest = {k: v for k, v in value.items() if k not in _LABEL_KEYS}
+            if len(rest) != 1 or next(iter(rest)) not in _WRAPPER_KEYS:
+                return value
+            value = rest
+        if len(value) != 1:
             return value
         (key, inner), = value.items()
         if key in _WRAPPER_KEYS and isinstance(inner, (dict, list)):
@@ -221,6 +233,7 @@ class LLMClient:
         model: Optional[str] = None,
         temperature: float = 0.0,
         max_tokens: int = DEFAULT_MAX_TOKENS,
+        result_schema: Optional[dict] = None,
     ) -> LLMResponse:
         """
         Send a prompt to the configured LLM and get a structured response.
@@ -231,6 +244,8 @@ class LLMClient:
             model: Override the configured model (optional)
             temperature: 0.0 for deterministic, higher for creative
             max_tokens: Maximum output tokens
+            result_schema: JSON schema for the answer (Anthropic tool input);
+                without it any JSON object is accepted
 
         Returns:
             LLMResponse with content, parsed JSON, token usage, timing and
@@ -257,7 +272,8 @@ class LLMClient:
         use_cache = llm_cache.cache_enabled()
         key = llm_cache.make_key(
             provider=provider, model=model, temperature=temperature, max_tokens=max_tokens,
-            system=system_prompt, user=user_message,
+            system=system_prompt + (json.dumps(result_schema, sort_keys=True) if result_schema else ""),
+            user=user_message,
         ) if use_cache else ""
         hit = llm_cache.get(key) if use_cache else None
 
@@ -273,7 +289,8 @@ class LLMClient:
             )
         else:
             response = await self._call_with_retries(
-                provider, system_prompt, user_message, model, temperature, max_tokens
+                provider, system_prompt, user_message, model, temperature, max_tokens,
+                result_schema=result_schema,
             )
             # Only cache usable replies; still redacted at this point, so no secrets on disk
             if use_cache and response.parsed_json is not None and not response.truncated:
@@ -296,12 +313,14 @@ class LLMClient:
         model: str,
         temperature: float,
         max_tokens: int,
+        result_schema: Optional[dict] = None,
     ) -> LLMResponse:
         for attempt in range(1, MAX_RETRIES + 1):
             try:
                 if provider == "anthropic":
                     return await self._call_anthropic(
-                        system_prompt, user_message, model, temperature, max_tokens
+                        system_prompt, user_message, model, temperature, max_tokens,
+                        result_schema=result_schema,
                     )
                 elif provider == "openai":
                     return await self._call_openai(
@@ -357,6 +376,7 @@ class LLMClient:
         model: str,
         temperature: float,
         max_tokens: int,
+        result_schema: Optional[dict] = None,
     ) -> LLMResponse:
         """Call Anthropic's Claude API; the answer comes back as a submit_result tool call."""
         client = self._get_anthropic_client()
@@ -376,7 +396,9 @@ class LLMClient:
                 "Do not answer in plain text."
             ),
             "messages": [{"role": "user", "content": user_message}],
-            "tools": [_RESULT_TOOL],
+            "tools": [
+                {**_RESULT_TOOL, "input_schema": result_schema} if result_schema else _RESULT_TOOL
+            ],
             "tool_choice": {"type": "auto"},
         }
         # Claude 5-generation models reject sampling parameters; older ones accept them.

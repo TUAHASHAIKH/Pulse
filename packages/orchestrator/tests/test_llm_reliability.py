@@ -168,3 +168,59 @@ def test_agent_timeout_reports_error_instead_of_hanging(monkeypatch):
     result = asyncio.run(BaseReviewer("security", "security").run(DIFF, ["app.py"]))
     assert time.monotonic() - t0 < 2
     assert result.error and "timed out" in result.error
+
+
+# ---- reply shapes seen from Claude Sonnet 5.5 in the report-split pilot ----
+
+def test_unwrap_drops_a_label_next_to_the_wrapper():
+    from app.integrations.llm_client import unwrap_reply
+    findings = {"findings": [{"file": "a.py", "line": 3}], "summary": "s"}
+    assert unwrap_reply({"file": "a.py", "input": findings}) == findings
+    assert unwrap_reply({"json": findings}) == findings
+    assert unwrap_reply({"inputs": findings}) == findings
+    assert unwrap_reply({"file": "a.py", "json": '{"findings": []}'}) == {"findings": []}
+
+
+def test_unwrap_never_changes_a_real_answer():
+    from app.integrations.llm_client import unwrap_reply
+    real = {"findings": [], "summary": "clean"}
+    assert unwrap_reply(real) == real
+    # a label plus two other keys is not a wrapper
+    odd = {"file": "a.py", "input": {}, "findings": []}
+    assert unwrap_reply(odd) == odd
+
+
+def test_labelled_wrapper_reply_is_parsed_not_failed():
+    reviewer = BaseReviewer.__new__(BaseReviewer)
+    findings, _ = reviewer._parse_findings({
+        "file": "app.py",
+        "input": {"findings": [{"file": "app.py", "line": 1, "severity": "critical",
+                                "category": "code-injection", "title": "eval on input"}]},
+    })
+    assert len(findings) == 1 and findings[0].line == 1
+
+
+def test_reviewers_send_a_findings_schema_to_anthropic(monkeypatch):
+    from app.agents.base_reviewer import FINDINGS_SCHEMA
+    from app.config import settings
+
+    sent = {}
+
+    class FakeMessages:
+        async def create(self, **kwargs):
+            sent.update(kwargs)
+            from types import SimpleNamespace as NS
+            return NS(
+                content=[NS(type="tool_use", name="submit_result", input={"findings": []})],
+                usage=NS(input_tokens=1, output_tokens=1), stop_reason="end_turn",
+            )
+
+    monkeypatch.setattr(settings, "llm_provider", "anthropic")
+    monkeypatch.setattr(settings, "llm_api_key", "test-key")
+    client = llm_module.llm_client
+    monkeypatch.setattr(client, "_get_anthropic_client", lambda: type("C", (), {"messages": FakeMessages()})())
+    monkeypatch.setattr(llm_module.llm_cache, "cache_enabled", lambda: False)
+    resp = asyncio.run(client.call("sys", "user", result_schema=FINDINGS_SCHEMA))
+    tool = sent["tools"][0]
+    assert tool["input_schema"]["required"] == ["findings"]
+    assert resp.parsed_json == {"findings": []}

@@ -9,6 +9,35 @@ import time
 from typing import Optional
 
 from app.integrations.llm_client import llm_client, unwrap_reply
+
+# Shape of every reviewer's answer. Given to the model as the tool's input
+# schema, so the reply always has a top-level "findings" list (without it the
+# model sometimes wrapped the answer as {"file": ..., "input": {...}}).
+FINDINGS_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "file": {"type": "string"},
+                    "line": {"type": "integer"},
+                    "severity": {"type": "string", "enum": ["critical", "warning", "info"]},
+                    "category": {"type": "string"},
+                    "title": {"type": "string"},
+                    "explanation": {"type": "string"},
+                    "suggested_fix": {"type": "string"},
+                    "confidence": {"type": "number"},
+                    "evidence": {"type": "string"},
+                },
+                "required": ["file", "line", "severity", "category", "title"],
+            },
+        },
+        "summary": {"type": "string"},
+    },
+    "required": ["findings"],
+}
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.settings_store import get_setting
 from app.utils.logger import setup_logger
@@ -161,7 +190,10 @@ class BaseReviewer:
                 if remaining <= 0:
                     raise asyncio.TimeoutError()
                 return await asyncio.wait_for(
-                    llm_client.call(system_prompt=system_prompt, user_message=message, model=model),
+                    llm_client.call(
+                        system_prompt=system_prompt, user_message=message, model=model,
+                        result_schema=FINDINGS_SCHEMA,
+                    ),
                     timeout=remaining,
                 )
 
