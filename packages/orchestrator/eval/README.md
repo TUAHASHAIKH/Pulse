@@ -15,7 +15,18 @@ python -m eval.run_eval --cases sec_     # only security cases
 python -m eval.run_eval --min-f1 0.7     # exit 1 below this F1 (for CI)
 python -m eval.run_eval --no-static      # same cases without the static-analysis stage
 python -m eval.run_eval --repeat 3       # LLM output varies: sum counts over 3 runs
+python -m eval.run_eval --split report --repeat 3   # the held-out result to report
 ```
+
+## Tune and report split
+
+Every case has `"split": "tune"` or `"split": "report"` in `expected.json`.
+
+- **tune** (13 cases): the seed cases, used while improving prompts and filters.
+  Look at these as much as you like.
+- **report** (27 cases): held out. Run them only to report a result. Never change a
+  prompt because of what a report case did, or the result stops being fair. If you
+  must learn from one, move it to `tune` and write a new report case.
 
 Compare a normal run with `--no-static` to see what the deterministic tools
 (ruff, Bandit, secrets, parsers) add. Each case line shows `static=A+Bh`:
@@ -56,7 +67,8 @@ eval/cases/<case_id>/
 - Run `--dry-run` after adding a case: it checks each expected line is
   inside the diff, so the validator could accept a finding there.
 
-Name cases `sec_*`, `perf_*`, `quality_*`, `clean_*`.
+Name cases `sec_*`, `perf_*`, `logic_*`, `quality_*`, `clean_*`. Logic bugs belong to the
+`code_quality` agent (categories `bug`, `logic-error`). New cases go in the `report` split.
 
 ## Scoring
 

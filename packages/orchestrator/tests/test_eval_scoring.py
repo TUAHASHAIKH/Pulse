@@ -38,3 +38,12 @@ def test_seed_cases_are_valid():
     cases = load_cases()
     assert len(cases) >= 10
     assert validate_cases(cases) == []
+
+
+def test_pilot_has_40_cases_split_into_tune_and_report():
+    cases = load_cases()
+    kinds = {}
+    for c in cases:
+        kinds[c.id.split("_")[0]] = kinds.get(c.id.split("_")[0], 0) + 1
+    assert kinds == {"sec": 14, "perf": 8, "logic": 8, "quality": 4, "clean": 6}
+    assert len(load_cases(split="tune")) == 13 and len(load_cases(split="report")) == 27

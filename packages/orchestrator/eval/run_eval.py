@@ -91,12 +91,19 @@ def build_diff(before_dir: Path, after_dir: Path) -> tuple[str, list[str]]:
     return "\n".join(parts) + "\n", changed
 
 
-def load_cases(filter_text: str | None = None) -> list[Case]:
+SPLITS = ("tune", "report")
+
+
+def load_cases(filter_text: str | None = None, split: str | None = None) -> list[Case]:
+    """split: "tune" = cases we may look at while changing prompts; "report" = held out,
+    only run to report results (never tune on them)."""
     cases: list[Case] = []
     for case_dir in sorted(p for p in CASES_DIR.iterdir() if p.is_dir()):
         if filter_text and filter_text not in case_dir.name:
             continue
         meta = json.loads((case_dir / "expected.json").read_text(encoding="utf-8"))
+        if split and meta.get("split") != split:
+            continue
         diff, changed = build_diff(case_dir / "before", case_dir / "after")
         cases.append(Case(
             id=case_dir.name,
@@ -117,6 +124,8 @@ def validate_cases(cases: list[Case]) -> list[str]:
 
     problems: list[str] = []
     for case in cases:
+        if case.raw.get("split") not in SPLITS:
+            problems.append(f"{case.id}: split must be one of {SPLITS}, got {case.raw.get('split')!r}")
         if not case.changed_files:
             problems.append(f"{case.id}: before/ and after/ are identical — empty diff")
             continue
@@ -305,7 +314,7 @@ def report(runs: list[CaseRun], out_path: Path) -> Counts:
 
 
 async def main_async(args: argparse.Namespace) -> int:
-    cases = load_cases(args.cases)
+    cases = load_cases(args.cases, args.split)
     if not cases:
         print("No cases found.")
         return 1
@@ -318,7 +327,9 @@ async def main_async(args: argparse.Namespace) -> int:
         return 1
     print(f"{len(cases)} case(s) valid, "
           f"{sum(len(c.expected) for c in cases)} expected finding(s), "
-          f"{sum(1 for c in cases if not c.expected)} clean case(s).")
+          f"{sum(1 for c in cases if not c.expected)} clean case(s), "
+          f"split: {sum(c.raw.get('split') == 'tune' for c in cases)} tune / "
+          f"{sum(c.raw.get('split') == 'report' for c in cases)} report.")
     if args.dry_run:
         return 0
 
@@ -367,6 +378,8 @@ async def main_async(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the Pulse agent benchmark.")
     parser.add_argument("--cases", help="only run cases whose id contains this text")
+    parser.add_argument("--split", choices=SPLITS,
+                        help="only tune cases (for prompt work) or only held-out report cases")
     parser.add_argument("--dry-run", action="store_true", help="validate cases without calling the LLM")
     parser.add_argument("--concurrency", type=int, default=2, help="cases run in parallel (default 2)")
     parser.add_argument("--out", help="report path (default eval/results/<timestamp>.json)")
