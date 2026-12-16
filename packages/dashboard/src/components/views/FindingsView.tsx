@@ -36,13 +36,26 @@ export function FindingsView({
     .map(([reason, n]) => `${n} ${reason}`)
     .join(", ");
   const [agentFilter, setAgentFilter] = useState<string>("all");
+  const [severityFilter, setSeverityFilter] = useState<string>("all");
+  const [fileFilter, setFileFilter] = useState<string>("all");
   const [selected, setSelected] = useState<number | null>(null);
 
   const agents = useMemo(() => Array.from(new Set(agentFindings.map((f) => f.agent))), [agentFindings]);
+  const files = useMemo(() => Array.from(new Set(agentFindings.map((f) => f.file))).sort(), [agentFindings]);
+  // A filter whose value is gone after a new review counts as "all"
+  const agentF = agentFilter === "all" || agents.includes(agentFilter) ? agentFilter : "all";
+  const fileF = fileFilter === "all" || files.includes(fileFilter) ? fileFilter : "all";
   const visible = useMemo(
-    () => agentFindings.filter((f) => agentFilter === "all" || f.agent === agentFilter),
-    [agentFindings, agentFilter]
+    () =>
+      agentFindings.filter(
+        (f) =>
+          (agentF === "all" || f.agent === agentF) &&
+          (severityFilter === "all" || f.severity === severityFilter) &&
+          (fileF === "all" || f.file === fileF)
+      ),
+    [agentFindings, agentF, severityFilter, fileF]
   );
+  const filtering = agentF !== "all" || severityFilter !== "all" || fileF !== "all";
 
   /* Group by file; files with the worst findings first */
   const groups = useMemo(() => {
@@ -148,11 +161,42 @@ export function FindingsView({
                 All {agentFindings.length}
               </button>
               {agents.map((a) => (
-                <button key={a} type="button" className={agentFilter === a ? ui.chipActive : ui.chip} aria-pressed={agentFilter === a} onClick={() => setAgentFilter(a)}>
+                <button key={a} type="button" className={agentF === a ? ui.chipActive : ui.chip} aria-pressed={agentF === a} onClick={() => setAgentFilter(a)}>
                   {agentLabel(a)} {agentFindings.filter((f) => f.agent === a).length}
                 </button>
               ))}
             </div>
+            <div className={styles.filters} role="group" aria-label="Filter by severity">
+              {(["all", "critical", "warning", "info"] as const).map((s) => (
+                <button key={s} type="button" className={severityFilter === s ? ui.chipActive : ui.chip} aria-pressed={severityFilter === s} onClick={() => setSeverityFilter(s)}>
+                  {s !== "all" && <span className={ui[`dot${s}`]} aria-hidden />}
+                  {s === "all" ? "Any severity" : `${s[0].toUpperCase()}${s.slice(1)} ${counts[s]}`}
+                </button>
+              ))}
+            </div>
+            {files.length > 1 && (
+              <div className={styles.filters}>
+                <label className={styles.fileFilter}>
+                  <span>File</span>
+                  <select value={fileF} onChange={(e) => setFileFilter(e.target.value)} aria-label="Filter by file">
+                    <option value="all">All files ({files.length})</option>
+                    {files.map((f) => (
+                      <option key={f} value={f}>
+                        {f} ({agentFindings.filter((x) => x.file === f).length})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+            {filtering && groups.length === 0 && (
+              <div className={styles.noMatch} role="status">
+                No findings match these filters.{" "}
+                <button type="button" className={ui.btnQuiet} onClick={() => { setAgentFilter("all"); setSeverityFilter("all"); setFileFilter("all"); }}>
+                  Clear filters
+                </button>
+              </div>
+            )}
             {groups.map(([file, list]) => (
               <div key={file}>
                 <div className={styles.file}>{file}</div>

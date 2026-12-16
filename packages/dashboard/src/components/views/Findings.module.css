@@ -65,6 +65,32 @@
   gap: 8px;
   padding: 2px 2px 10px;
 }
+.fileFilter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+.fileFilter select {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.noMatch {
+  padding: 16px 12px;
+  font-size: 14px;
+  color: var(--text-ghost);
+}
 .file {
   font-family: var(--font-mono);
   font-size: 12px;
