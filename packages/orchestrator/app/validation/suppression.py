@@ -33,6 +33,7 @@ from typing import Optional
 from app.context.diff_parser import ParsedDiff
 from app.models.agent_models import AgentResult, Finding
 from app.utils.logger import setup_logger
+from app.validation.secret_scrub import scrub_evidence
 
 logger = setup_logger("pulse.suppression")
 
@@ -209,7 +210,11 @@ def apply_suppressions(
         kept: list[Finding] = []
         for f in result.findings:
             reason = None
-            if fingerprint(f.category, f.file, f.evidence) in fps:
+            # the second form is a finding marked after it was reloaded from
+            # history, where its secret had been removed
+            if fingerprint(f.category, f.file, f.evidence) in fps or (
+                fps and fingerprint(f.category, f.file, scrub_evidence(f.category, f.evidence)) in fps
+            ):
                 reason = "marked false positive"
             elif (f.file, f.category.lower(), f.title) in legacy:
                 reason = "marked false positive"

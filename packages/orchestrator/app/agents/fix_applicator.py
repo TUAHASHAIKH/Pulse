@@ -20,8 +20,14 @@ from typing import Optional
 from app.models.agent_models import FixApplicationResponse
 from app.integrations.github_client import github_client
 from app.utils.logger import setup_logger
+from app.validation.secret_scrub import is_scrubbed
 
 logger = setup_logger("pulse.fix")
+
+SCRUBBED_PATCH = (
+    "This fix was loaded from history, where its secret was removed, so it can't be applied. "
+    "Repair the finding again to get a new one."
+)
 
 
 def _clean_patch(patch: str) -> str:
@@ -184,6 +190,15 @@ def _apply_hunks_to_content(
     return True, eol.join(lines) + (eol if trailing_newline and lines else ""), ""
 
 
+def _hunks_already_applied(
+    content: str,
+    hunks: list[tuple[list[str], list[str], list[str], list[str]]],
+) -> bool:
+    """True if the hunks can be undone in `content`, i.e. they are already in it."""
+    reverse = [(new, old, added, removed) for old, new, removed, added in reversed(hunks)]
+    return _apply_hunks_to_content(content, reverse)[0]
+
+
 def _apply_patch_python_fallback(patch: str, project_root: str, simulate: bool = False) -> tuple[bool, list[str], str]:
     """
     Fallback patch applier implemented in Python.
@@ -248,6 +263,9 @@ async def apply_locally(
     import os
 
     logger.info(f"Applying fix locally to {project_root}...")
+
+    if is_scrubbed(patch):
+        return FixApplicationResponse(success=False, method="local", message=SCRUBBED_PATCH)
 
     if not os.path.isdir(project_root):
         return FixApplicationResponse(
@@ -408,9 +426,13 @@ async def commit_to_branch(
     Commit the fix to a new branch on GitHub.
 
     Creates a branch named 'pulse/fix-{review_id}' from the PR's head,
-    applies the patch via Git Data API (blob → tree → commit → ref).
+    applies the patch via Git Data API (blob → tree → commit → ref). Further
+    fixes of the same review are added on top of the earlier ones.
     """
     logger.info(f"Committing fix to new branch for {repo}#{pr_number}...")
+
+    if is_scrubbed(patch):
+        return FixApplicationResponse(success=False, method="branch", message=SCRUBBED_PATCH)
 
     branch_name = f"pulse/fix-{review_id}"
     cleaned_patch = _clean_patch(patch)
@@ -426,24 +448,20 @@ async def commit_to_branch(
     try:
         client = github_client._get_client()
 
-        pr_response = await client.get(f"/repos/{repo}/pulls/{pr_number}")
-        pr_response.raise_for_status()
-        head_sha = pr_response.json()["head"]["sha"]
+        # An existing branch holds earlier fixes of this review: build on it
+        ref_response = await client.get(f"/repos/{repo}/git/ref/heads/{branch_name}")
+        branch_exists = ref_response.status_code != 404
+        if branch_exists:
+            ref_response.raise_for_status()
+            head_sha = ref_response.json()["object"]["sha"]
+        else:
+            pr_response = await client.get(f"/repos/{repo}/pulls/{pr_number}")
+            pr_response.raise_for_status()
+            head_sha = pr_response.json()["head"]["sha"]
 
         commit_response = await client.get(f"/repos/{repo}/git/commits/{head_sha}")
         commit_response.raise_for_status()
         base_tree_sha = commit_response.json()["tree"]["sha"]
-
-        ref_response = await client.post(
-            f"/repos/{repo}/git/refs",
-            json={"ref": f"refs/heads/{branch_name}", "sha": head_sha},
-        )
-        if ref_response.status_code == 422:
-            ref_response = await client.patch(
-                f"/repos/{repo}/git/refs/heads/{branch_name}",
-                json={"sha": head_sha, "force": True},
-            )
-        ref_response.raise_for_status()
 
         tree_entries = []
         for rel_path, hunks in file_hunks.items():
@@ -459,6 +477,8 @@ async def commit_to_branch(
                 current_content = base64.b64decode(encoded).decode("utf-8", errors="replace")
 
             ok, new_content, err = _apply_hunks_to_content(current_content, hunks)
+            if not ok and branch_exists and _hunks_already_applied(current_content, hunks):
+                continue
             if not ok:
                 return FixApplicationResponse(
                     success=False,
@@ -479,6 +499,14 @@ async def commit_to_branch(
                 "sha": blob_sha,
             })
 
+        if not tree_entries:
+            return FixApplicationResponse(
+                success=True,
+                method="branch",
+                message=f"This fix is already on branch '{branch_name}'.",
+                branch_name=branch_name,
+            )
+
         tree_response = await client.post(
             f"/repos/{repo}/git/trees",
             json={"base_tree": base_tree_sha, "tree": tree_entries},
@@ -498,10 +526,18 @@ async def commit_to_branch(
         new_commit_response.raise_for_status()
         new_commit_sha = new_commit_response.json()["sha"]
 
-        await client.patch(
-            f"/repos/{repo}/git/refs/heads/{branch_name}",
-            json={"sha": new_commit_sha},
-        )
+        # Never forced: if the branch moved meanwhile this fails, and no fix is lost
+        if branch_exists:
+            moved = await client.patch(
+                f"/repos/{repo}/git/refs/heads/{branch_name}",
+                json={"sha": new_commit_sha, "force": False},
+            )
+        else:
+            moved = await client.post(
+                f"/repos/{repo}/git/refs",
+                json={"ref": f"refs/heads/{branch_name}", "sha": new_commit_sha},
+            )
+        moved.raise_for_status()
 
         logger.info(f"Fix committed to branch {branch_name} ({new_commit_sha[:7]})")
         return FixApplicationResponse(

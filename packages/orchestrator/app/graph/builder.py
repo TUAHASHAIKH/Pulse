@@ -50,8 +50,10 @@ async def prepare_context_node(state: ReviewState):
         if ignored:
             logger.info(f".pulseignore: skipped {len(ignored)} file(s): {', '.join(ignored[:10])}")
 
+    # Pull requests are read from their own code. The static tools below still get
+    # project_root: a pull request's code must never be able to run on this machine.
     file_context, parsed, normalized_files = build_review_context(
-        diff, changed_files, project_root
+        diff, changed_files, state.get("code_root") or project_root
     )
 
     static_findings: list[dict] = []
@@ -158,6 +160,14 @@ async def repair_node(state: ReviewState):
         logger.info("Auto-repair disabled in settings — skipping repair node")
         return {"repair_results": []}
 
+    blocked = state.get("repair_blocked")
+    if blocked:
+        logger.warning(f"Repair skipped: {blocked}")
+        await emit_event("agent_completed", {
+            "agent": "repair", "status": "error", "duration": 0, "findings_count": 0, "error": blocked,
+        })
+        return {"repair_results": []}
+
     start_time = time.time()
     await emit_event("agent_started", {
         "agent": "repair",
@@ -168,7 +178,7 @@ async def repair_node(state: ReviewState):
     results = state.get("results", [])
     diff = state.get("diff", "")
     changed_files = state.get("changed_files", [])
-    project_root = state.get("project_root") or get_project_root()
+    project_root = state.get("code_root") or state.get("project_root") or get_project_root()
 
     finding_global_index = 0
     target_findings = []

@@ -6,6 +6,8 @@ import base64
 import io
 import tarfile
 
+import httpx
+
 from app import state_tracker
 from app.agents import fix_applicator
 from app.sandbox.docker_runner import DockerRunner
@@ -63,44 +65,81 @@ def test_sandbox_copy_leaves_out_pulse_config_and_heavy_folders(monkeypatch, tmp
     assert files == ["app.py"]
 
 
+class FakeGitHub:
+    """A small in-memory repository: PR head "head" holds `text` as app.py."""
+
+    def __init__(self, text):
+        self.commits, self.blobs, self.trees = {"head": {"app.py": text}}, {}, {}
+        self.refs, self.writes = {}, []
+
+    @staticmethod
+    def _reply(data=None, status=200):
+        return httpx.Response(status, json=data or {}, request=httpx.Request("GET", "https://fake.test"))
+
+    async def get(self, url, params=None):
+        if "/contents/" in url:
+            text = self.commits[params["ref"]][url.split("/contents/")[1]]
+            return self._reply({"content": base64.b64encode(text.encode()).decode()})
+        if "/git/ref/heads/" in url:
+            sha = self.refs.get("refs/heads/" + url.split("/git/ref/heads/")[1])
+            return self._reply({"object": {"sha": sha}}) if sha else self._reply(status=404)
+        if "/git/commits/" in url:
+            return self._reply({"tree": {"sha": url.rsplit("/", 1)[1]}})  # a commit's tree has its name
+        return self._reply({"head": {"sha": "head"}})
+
+    async def post(self, url, json=None):
+        self.writes.append((url, json))
+        sha = f"sha{len(self.writes)}"
+        if url.endswith("/git/blobs"):
+            self.blobs[sha] = json["content"]
+        elif url.endswith("/git/trees"):
+            self.trees[sha] = {**self.commits[json["base_tree"]], **{e["path"]: self.blobs[e["sha"]] for e in json["tree"]}}
+        elif url.endswith("/git/commits"):
+            self.commits[sha] = self.trees[json["tree"]]
+        elif url.endswith("/git/refs"):
+            self.refs[json["ref"]] = json["sha"]
+        return self._reply({"sha": sha})
+
+    async def patch(self, url, json=None):
+        self.writes.append((url, json))
+        self.refs["refs/heads/" + url.split("/git/refs/heads/")[1]] = json["sha"]
+        return self._reply()
+
+
+def _send(patch, review_id="r1"):
+    return asyncio.run(fix_applicator.commit_to_branch(
+        patch, "why", "eval", review_id=review_id, repo="acme/shop", pr_number=7))
+
+
 def test_fix_branch_never_writes_to_another_branch(monkeypatch):
-    writes = []
-
-    class Reply:
-        status_code = 200
-
-        def __init__(self, data):
-            self._data = data
-
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return self._data
-
-    class FakeGitHub:
-        async def get(self, url, params=None):
-            if "/contents/" in url:
-                return Reply({"content": base64.b64encode(b"x = eval(y)\n").decode()})
-            return Reply({"head": {"sha": "head"}, "tree": {"sha": "tree"}})
-
-        async def post(self, url, json=None):
-            writes.append((url, json))
-            return Reply({"sha": "new"})
-
-        async def patch(self, url, json=None):
-            writes.append((url, json))
-            return Reply({})
-
-    monkeypatch.setattr(fix_applicator.github_client, "_get_client", lambda: FakeGitHub())
-    result = asyncio.run(fix_applicator.commit_to_branch(
-        PATCH, "why", "eval", review_id="r1", repo="acme/shop", pr_number=7))
+    github = FakeGitHub("x = eval(y)\n")
+    monkeypatch.setattr(fix_applicator.github_client, "_get_client", lambda: github)
+    result = _send(PATCH)
     assert result.success, result.message
-    refs = [json["ref"] for url, json in writes if url.endswith("/git/refs")]
-    moved = [url for url, _ in writes if "/git/refs/heads/" in url]
-    assert refs == ["refs/heads/pulse/fix-r1"]
-    assert all(url.endswith("/git/refs/heads/pulse/fix-r1") for url in moved)
-    assert not any("merge" in url or "/pulls" in url for url, _ in writes)
+    assert list(github.refs) == ["refs/heads/pulse/fix-r1"]
+    assert not any("merge" in url or "/pulls" in url for url, _ in github.writes)
+
+
+def test_second_fix_is_added_to_the_branch_not_put_in_place_of_the_first(monkeypatch):
+    github = FakeGitHub("x = eval(y)\nkeep = 1\nz = eval(w)\n")
+    monkeypatch.setattr(fix_applicator.github_client, "_get_client", lambda: github)
+    assert _send(PATCH).success
+    assert _send(PATCH.replace("x =", "z =").replace("(y)", "(w)")).success
+    branch = github.commits[github.refs["refs/heads/pulse/fix-r1"]]
+    assert branch["app.py"] == "x = int(y)\nkeep = 1\nz = int(w)\n"
+
+    again = _send(PATCH)  # the same button pressed twice
+    assert again.success and "already on branch" in again.message
+    assert not any((json or {}).get("force") for _, json in github.writes)
+
+
+def test_a_patch_saved_without_its_secret_is_never_applied(tmp_path):
+    (tmp_path / "app.py").write_text("x = eval(y)\n", encoding="utf-8")
+    patch = PATCH.replace("int(y)", '"<REDACTED_SECRET>"')
+    result = asyncio.run(fix_applicator.apply_locally(patch, str(tmp_path)))
+    assert not result.success and "Repair the finding again" in result.message
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "x = eval(y)\n"
+    assert not _send(patch).success
 
 
 def test_repeated_audit_reads_only_changed_files(monkeypatch, tmp_path):

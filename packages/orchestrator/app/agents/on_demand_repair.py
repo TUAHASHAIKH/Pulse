@@ -12,14 +12,16 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Optional
+from contextlib import asynccontextmanager
+from typing import AsyncIterator, Optional
 
 from app import history_store
 from app.agents.repair_planner import plan_repairs
 from app.agents.repair_runner import run_repair
 from app.agents.review_runner import get_review
 from app.config import get_project_root
-from app.models.agent_models import Finding
+from app.integrations.pr_snapshot import pr_snapshot
+from app.models.agent_models import Finding, ReviewRequest
 from app.ws.socket_server import emit_event
 from app.utils.logger import setup_logger
 
@@ -75,10 +77,22 @@ def _related(review: dict, finding_index: int, finding: Finding) -> list[tuple[i
         if other is not None and other.file == finding.file:
             candidates.append((other, idx))
     request = review["request"]
-    for group in plan_repairs(candidates, request.project_root or get_project_root()):
+    # a pull request's code isn't on this machine: group by the reported lines
+    root = None if request.repo and request.pr_number else request.project_root or get_project_root()
+    for group in plan_repairs(candidates, root):
         if finding_index in group.indices:
             return [(i, f) for i, f in group.items if i != finding_index]
     return []
+
+
+@asynccontextmanager
+async def _code_of(request: ReviewRequest) -> AsyncIterator[Optional[str]]:
+    """The folder with the reviewed code: the pull request's own, or the project."""
+    if request.repo and request.pr_number:
+        async with pr_snapshot(request.repo, request.pr_number, request.head_sha) as (code, _sha):
+            yield code
+    else:
+        yield request.project_root or get_project_root()
 
 
 async def _repair(
@@ -96,14 +110,15 @@ async def _repair(
         "message": f"Repairing '{finding.title}' on request",
     })
     try:
-        result = await run_repair(
-            finding=finding,
-            finding_index=finding_index,
-            diff=request.diff,
-            changed_files=request.changed_files or [finding.file],
-            project_path=request.project_root or get_project_root(),
-            related=related,
-        )
+        async with _code_of(request) as code:
+            result = await run_repair(
+                finding=finding,
+                finding_index=finding_index,
+                diff=request.diff,
+                changed_files=request.changed_files or [finding.file],
+                project_path=code,
+                related=related,
+            )
     except Exception as e:
         logger.error(f"On-demand repair failed: {e}")
         await emit_event("agent_completed", {

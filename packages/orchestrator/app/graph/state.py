@@ -29,6 +29,8 @@ class ReviewState(TypedDict, total=False):
     diff: str
     changed_files: List[str]
     project_root: str
+    code_root: str        # where the reviewed code is, when it isn't project_root (pull requests)
+    repair_blocked: str   # why nothing may be repaired (the pull request's code is unavailable)
     file_context: str
     parsed_hunks: dict
     static_findings: List[dict]   # StaticFinding.to_dict() results

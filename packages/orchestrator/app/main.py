@@ -604,7 +604,9 @@ async def report_false_positive(payload: dict):
     # Fingerprint lets the finding stay suppressed after the code moves lines
     if entry["evidence"]:
         from app.validation.suppression import fingerprint
+        from app.validation.secret_scrub import scrub_evidence
         entry["fingerprint"] = fingerprint(entry["category"] or "", entry["file"] or "", entry["evidence"])
+        entry["evidence"] = scrub_evidence(entry["category"] or "", entry["evidence"])
 
     records: list = []
     if feedback_path.exists():

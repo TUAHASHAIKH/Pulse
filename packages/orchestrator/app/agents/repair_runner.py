@@ -16,6 +16,7 @@ from app.sandbox.docker_runner import docker_runner
 from app.settings_store import get_setting
 from app.utils.logger import setup_logger
 from app.validation.patch_validator import validate_patch
+from app.validation.secret_scrub import is_scrubbed
 from app.ws.socket_server import emit_event
 
 logger = setup_logger("pulse.repair")
@@ -23,17 +24,37 @@ logger = setup_logger("pulse.repair")
 DEFAULT_TEST_COMMANDS = {
     "python": "cd /workspace && python -m pytest -x -q 2>&1",
     "node": "cd /workspace && npm test 2>&1",
-    "default": "echo 'No test command configured — assuming pass' && exit 0",
 }
 
+PYTEST_NO_TESTS = 5  # pytest's exit code when it collected nothing
+NO_TESTS_OUTPUT = re.compile(
+    r"""(?imx)
+      missing\ script:\s*["']?test\b            # npm: no "test" script
+    | ^\s*(?:error:\s*)?no\ test\ specified    # the script `npm init` writes
+    | could\ not\ read\ package\.json          # not a Node project
+    | ^\s*(?:error:\s*)?no\ tests?\ (?:files\ )?found\b   # jest, vitest, mocha
+    """
+)
 
-def _detect_test_command(changed_files: list[str]) -> str:
-    extensions = {f.rsplit(".", 1)[-1].lower() for f in changed_files if "." in f}
-    if extensions & {"py"}:
+
+def _detect_test_command(file: str) -> str | None:
+    """
+    The test command for the file being fixed, or None when Pulse has none for
+    its language. Another language's tests say nothing about this fix.
+    """
+    ext = file.rsplit(".", 1)[-1].lower() if "." in file else ""
+    if ext in {"py", "pyi"}:
         return DEFAULT_TEST_COMMANDS["python"]
-    if extensions & {"js", "ts", "jsx", "tsx"}:
+    if ext in {"js", "ts", "jsx", "tsx", "mjs", "cjs", "mts", "cts"}:
         return DEFAULT_TEST_COMMANDS["node"]
-    return DEFAULT_TEST_COMMANDS["default"]
+    return None
+
+
+def _ran_no_tests(result, test_command: str) -> bool:
+    """True when the command finished without running a single test."""
+    if "pytest" in test_command and result.exit_code == PYTEST_NO_TESTS:
+        return True
+    return bool(NO_TESTS_OUTPUT.search(result.stdout or ""))
 
 
 def _validate_patch_or_error(
@@ -72,6 +93,8 @@ def gone_from_disk(project_path: str | None, findings: list[Finding]) -> str | N
     if resolved is None:
         return f"{file} is no longer in your working copy."
     quoted = [ev for f in findings for ev in _evidence_lines(f)]
+    if any(is_scrubbed(ev) for ev in quoted):
+        return None  # reloaded from history without its secret: can't be compared
     if not quoted:
         return None  # nothing to look for; let the repair agent try
     try:
@@ -108,7 +131,7 @@ async def run_repair(
     max_attempts = int(get_setting("repair_max_attempts", 3))
 
     if not test_command:
-        test_command = _detect_test_command(changed_files)
+        test_command = _detect_test_command(finding.file)
 
     logger.info(
         f"Starting repair for finding '{finding.title}' "
@@ -155,6 +178,39 @@ async def run_repair(
 
     docker_available = await docker_runner.is_available()
 
+    async def unverified(attempt: int, why: str) -> RepairResult:
+        """The patch fits the code, but no test ran: never call that verified."""
+        duration = round(time.time() - start_time, 2)
+        logger.warning(f"{why} Marking the patch as UNVERIFIED")
+        result = RepairResult(
+            finding_index=finding_index,
+            finding_indices=indices,
+            finding_title=title,
+            finding_file=finding.file,
+            patch=last_patch,
+            explanation=last_explanation,
+            test_output=f"{why} The patch fits the code, but it was not tested.",
+            tests_passed=False,
+            attempts_taken=attempt,
+            status=RepairStatus.UNVERIFIED,
+            confidence=last_confidence,
+            duration_seconds=duration,
+        )
+        await emit_event("repair_succeeded", {
+            "finding_index": finding_index,
+            "finding_indices": indices,
+            "finding_title": title,
+            "attempt": attempt,
+            "patch": last_patch,
+            "explanation": last_explanation,
+            "test_output": result.test_output,
+            "confidence": last_confidence,
+            "duration": duration,
+            "docker_verified": False,
+            "status": RepairStatus.UNVERIFIED.value,
+        })
+        return result
+
     for attempt in range(1, max_attempts + 1):
         logger.info(f"Repair attempt {attempt}/{max_attempts}...")
 
@@ -197,6 +253,11 @@ async def run_repair(
 
         last_patch = cleaned
 
+        if not docker_available:
+            return await unverified(attempt, "Docker is not available.")
+        if not test_command:
+            return await unverified(attempt, f"Pulse has no test command for {finding.file}.")
+
         await emit_event("repair_attempt", {
             "finding_index": finding_index,
             "finding_indices": indices,
@@ -207,99 +268,67 @@ async def run_repair(
             "confidence": last_confidence,
         })
 
-        if docker_available:
-            container_id = None
-            try:
-                container_id = await docker_runner.create_sandbox(project_path)
-                patch_applied = await docker_runner.apply_patch(container_id, last_patch)
-                if not patch_applied:
-                    previous_errors.append(
-                        "Failed to apply patch in sandbox (git apply failed)"
-                    )
-                    continue
-
-                test_result = await docker_runner.run_tests(container_id, test_command)
-
-                if test_result.passed:
-                    duration = time.time() - start_time
-                    result = RepairResult(
-                        finding_index=finding_index,
-                        finding_indices=indices,
-                        finding_title=title,
-                        finding_file=finding.file,
-                        patch=last_patch,
-                        explanation=last_explanation,
-                        test_output=test_result.stdout[:5000],
-                        tests_passed=True,
-                        attempts_taken=attempt,
-                        status=RepairStatus.SUCCEEDED,
-                        confidence=last_confidence,
-                        duration_seconds=round(duration, 2),
-                    )
-                    await emit_event("repair_succeeded", {
-                        "finding_index": finding_index,
-                        "finding_indices": indices,
-                        "finding_title": title,
-                        "attempt": attempt,
-                        "patch": last_patch,
-                        "explanation": last_explanation,
-                        "test_output": test_result.stdout[:2000],
-                        "confidence": last_confidence,
-                        "duration": round(duration, 2),
-                        "status": RepairStatus.SUCCEEDED.value,
-                    })
-                    return result
-
-                error_output = test_result.stdout or test_result.stderr
-                previous_errors.append(error_output[:3000])
-                logger.warning(
-                    f"Repair attempt {attempt} failed — tests exited with "
-                    f"code {test_result.exit_code}"
+        container_id = None
+        try:
+            container_id = await docker_runner.create_sandbox(project_path)
+            patch_applied = await docker_runner.apply_patch(container_id, last_patch)
+            if not patch_applied:
+                previous_errors.append(
+                    "Failed to apply patch in sandbox (git apply failed)"
                 )
+                continue
 
-            except Exception as e:
-                logger.error(f"Sandbox error on attempt {attempt}: {e}")
-                previous_errors.append(f"Sandbox error: {e!s}")
-            finally:
-                if container_id:
-                    try:
-                        await docker_runner.cleanup(container_id)
-                    except Exception:
-                        pass
-        else:
-            duration = time.time() - start_time
+            test_result = await docker_runner.run_tests(container_id, test_command)
+
+            if _ran_no_tests(test_result, test_command):
+                return await unverified(attempt, "No tests were found in the project.")
+
+            if test_result.passed:
+                duration = time.time() - start_time
+                result = RepairResult(
+                    finding_index=finding_index,
+                    finding_indices=indices,
+                    finding_title=title,
+                    finding_file=finding.file,
+                    patch=last_patch,
+                    explanation=last_explanation,
+                    test_output=test_result.stdout[:5000],
+                    tests_passed=True,
+                    attempts_taken=attempt,
+                    status=RepairStatus.SUCCEEDED,
+                    confidence=last_confidence,
+                    duration_seconds=round(duration, 2),
+                )
+                await emit_event("repair_succeeded", {
+                    "finding_index": finding_index,
+                    "finding_indices": indices,
+                    "finding_title": title,
+                    "attempt": attempt,
+                    "patch": last_patch,
+                    "explanation": last_explanation,
+                    "test_output": test_result.stdout[:2000],
+                    "confidence": last_confidence,
+                    "duration": round(duration, 2),
+                    "status": RepairStatus.SUCCEEDED.value,
+                })
+                return result
+
+            error_output = test_result.stdout or test_result.stderr
+            previous_errors.append(error_output[:3000])
             logger.warning(
-                "Docker not available — patch passed git apply --check, "
-                "marking as UNVERIFIED"
+                f"Repair attempt {attempt} failed — tests exited with "
+                f"code {test_result.exit_code}"
             )
-            result = RepairResult(
-                finding_index=finding_index,
-                finding_indices=indices,
-                finding_title=title,
-                finding_file=finding.file,
-                patch=last_patch,
-                explanation=last_explanation,
-                test_output="Docker not available — patch validated with git apply --check only",
-                tests_passed=False,
-                attempts_taken=attempt,
-                status=RepairStatus.UNVERIFIED,
-                confidence=last_confidence,
-                duration_seconds=round(duration, 2),
-            )
-            await emit_event("repair_succeeded", {
-                "finding_index": finding_index,
-                "finding_indices": indices,
-                "finding_title": title,
-                "attempt": attempt,
-                "patch": last_patch,
-                "explanation": last_explanation,
-                "test_output": result.test_output,
-                "confidence": last_confidence,
-                "duration": round(duration, 2),
-                "docker_verified": False,
-                "status": RepairStatus.UNVERIFIED.value,
-            })
-            return result
+
+        except Exception as e:
+            logger.error(f"Sandbox error on attempt {attempt}: {e}")
+            previous_errors.append(f"Sandbox error: {e!s}")
+        finally:
+            if container_id:
+                try:
+                    await docker_runner.cleanup(container_id)
+                except Exception:
+                    pass
 
     duration = time.time() - start_time
     error_msg = (

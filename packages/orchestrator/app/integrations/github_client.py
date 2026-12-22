@@ -15,6 +15,7 @@ All requests use the GITHUB_TOKEN from config for authentication.
 """
 
 import httpx
+from pathlib import Path
 from typing import Optional
 
 from app.config import settings
@@ -112,10 +113,18 @@ class GitHubClient:
 
         logger.info(f"Fetching changed files for {repo}#{pr_number}...")
 
-        response = await client.get(url)
-        response.raise_for_status()
+        # GitHub sends one page at a time (30 files by default, 3000 at most).
+        # Findings in files missing from this list are dropped, so read them all.
+        per_page = 100
+        files: list[dict] = []
+        for page in range(1, 31):
+            response = await client.get(url, params={"per_page": per_page, "page": page})
+            response.raise_for_status()
+            batch = response.json()
+            files.extend(batch)
+            if len(batch) < per_page:
+                break
 
-        files = response.json()
         file_list = [
             {
                 "filename": f.get("filename", ""),
@@ -131,6 +140,26 @@ class GitHubClient:
             f"Found {len(file_list)} changed files in {repo}#{pr_number}"
         )
         return file_list
+
+    async def fetch_pr_head_sha(self, repo: str, pr_number: int) -> str:
+        """The newest commit of a pull request."""
+        response = await self._get_client().get(f"/repos/{repo}/pulls/{pr_number}")
+        response.raise_for_status()
+        return response.json()["head"]["sha"]
+
+    async def download_archive(self, repo: str, sha: str, dest: Path, max_bytes: int) -> None:
+        """Save the repository at `sha` as a tar.gz. Raises if it is over `max_bytes`."""
+        async with self._get_client().stream(
+            "GET", f"/repos/{repo}/tarball/{sha}", follow_redirects=True
+        ) as response:
+            response.raise_for_status()
+            size = 0
+            with open(dest, "wb") as out:
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise RuntimeError(f"{repo} is over {max_bytes // (1024 * 1024)} MB")
+                    out.write(chunk)
 
     async def post_pr_comment(
         self, repo: str, pr_number: int, body: str

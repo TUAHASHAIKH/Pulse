@@ -8,8 +8,8 @@ restart:
     .pulse/history/<review_id>.json
 
 Everything stays on this machine. `.pulse/` is git-ignored by `pulse init`,
-and the stored diff is secret-redacted first, the same way it is before an
-LLM call. Only the newest HISTORY_LIMIT reviews are kept.
+and secrets are removed from the diff, findings and patches first
+(app.validation.secret_scrub). Only the newest HISTORY_LIMIT reviews are kept.
 """
 
 from __future__ import annotations
@@ -49,17 +49,13 @@ def _dump(items: Iterable[Any]) -> list[dict]:
     return [i.model_dump(mode="json") if hasattr(i, "model_dump") else i for i in items]
 
 
-def _redact(diff: str) -> str:
-    if not diff:
-        return ""
-    try:
-        from app.static_analysis.secrets_scanner import redact_secrets
-        return redact_secrets(diff)[0]
-    except Exception:
-        return ""  # if redaction fails, store no diff rather than a raw one
-
-
 def _write(path: Path, record: dict) -> bool:
+    try:
+        from app.validation.secret_scrub import scrub_record
+        record = scrub_record(record)
+    except Exception as e:  # save nothing rather than something with a secret in it
+        logger.warning(f"Could not clean review history, not saving it: {type(e).__name__}")
+        return False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -99,9 +95,10 @@ def save_review(
         "source": getattr(source, "value", source) or "",
         "repo": getattr(request, "repo", None),
         "pr_number": getattr(request, "pr_number", None),
+        "head_sha": getattr(request, "head_sha", None),
         "project_root": getattr(request, "project_root", None),
         "changed_files": list(getattr(request, "changed_files", None) or []),
-        "diff": _redact(getattr(request, "diff", "") or ""),
+        "diff": getattr(request, "diff", "") or "",
         "started_at": started_at,
         "completed_at": time.time(),
         "message": message,

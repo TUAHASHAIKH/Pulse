@@ -24,7 +24,8 @@ returned to the caller without posting anywhere.
 import asyncio
 import time
 import uuid
-from typing import Optional
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import AsyncIterator, Optional
 
 from app.models.agent_models import (
     ReviewRequest,
@@ -39,6 +40,7 @@ from app.graph.builder import review_graph
 from app.agents.formatter import format_as_github_comment
 from app.agents import fix_applicator
 from app.integrations.github_client import github_client
+from app.integrations.pr_snapshot import pr_snapshot
 from app.ws.socket_server import emit_event
 from app.utils.logger import setup_logger
 
@@ -72,6 +74,7 @@ def get_review(review_id: str) -> dict | None:
                 source=ReviewSource(record.get("source") or "manual"),
                 repo=record.get("repo"),
                 pr_number=record.get("pr_number"),
+                head_sha=record.get("head_sha"),
                 project_root=record.get("project_root"),
             ),
         }
@@ -137,8 +140,12 @@ async def run_review(request: ReviewRequest) -> ReviewAPIResponse:
         "review_id": review_id,
         "source": request.source.value,
     })
+    # a full audit cancelled in a later batch keeps what the earlier ones found
+    done = _earlier_batches(request, review_id) or {}
     history_store.save_review(
-        review_id, status="cancelled", request=request, started_at=started_at,
+        review_id, status="cancelled", request=done.get("request", request),
+        started_at=done.get("started_at", started_at),
+        results=done.get("results", ()), repair_results=done.get("repair_results", ()),
         message="Cancelled from the dashboard",
     )
     return ReviewAPIResponse(
@@ -146,6 +153,41 @@ async def run_review(request: ReviewRequest) -> ReviewAPIResponse:
         review_id=review_id,
         message="Review cancelled",
     )
+
+
+def _earlier_batches(request: ReviewRequest, review_id: str) -> Optional[dict]:
+    """A full audit runs in batches that share one id: what they have found so far."""
+    return _review_store.get(review_id) if request.source == ReviewSource.FULL_AUDIT else None
+
+
+def _shift(repair: RepairResult, by: int) -> RepairResult:
+    """Finding numbers count through the whole review, not through one batch."""
+    return repair.model_copy(update={
+        "finding_index": repair.finding_index + by,
+        "finding_indices": [i + by for i in repair.finding_indices],
+    })
+
+
+@asynccontextmanager
+async def _reviewed_code(request: ReviewRequest) -> AsyncIterator[dict]:
+    """
+    Graph input saying where the reviewed code is. For a pull request that is a
+    download of its commit. If it can't be downloaded the review still runs, but
+    nothing is repaired: the local copy may be different code.
+    """
+    if not (request.source == ReviewSource.GITHUB_PR and request.repo and request.pr_number):
+        yield {}
+        return
+    async with AsyncExitStack() as stack:
+        try:
+            code, sha = await stack.enter_async_context(
+                pr_snapshot(request.repo, request.pr_number, request.head_sha)
+            )
+            found = {"code_root": code, "head_sha": sha}
+        except Exception as e:
+            logger.warning(f"Could not download the code of {request.repo}#{request.pr_number}: {e}")
+            found = {"repair_blocked": f"The pull request's code could not be downloaded, so no fix was written: {e}"}
+        yield found
 
 
 async def _run_review(request: ReviewRequest, review_id: str, started_at: float) -> ReviewAPIResponse:
@@ -211,16 +253,28 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
     
     project_root = request.project_root or get_project_root()
 
-    final_state = await review_graph.ainvoke({
-        "diff": diff,
-        "changed_files": changed_files,
-        "project_root": project_root or "",
-        "results": [],
-        "repair_results": [],
-    })
+    async with _reviewed_code(request) as code:
+        # kept with the review, so a later repair works on the same commit and diff
+        request = request.model_copy(update={
+            "diff": diff, "changed_files": changed_files,
+            "head_sha": code.pop("head_sha", None) or request.head_sha,
+        })
+        final_state = await review_graph.ainvoke({
+            "diff": diff,
+            "changed_files": changed_files,
+            "project_root": project_root or "",
+            "results": [],
+            "repair_results": [],
+            **code,
+        })
     
     results = final_state.get("results", [])
     repair_results = final_state.get("repair_results", [])
+
+    earlier = _earlier_batches(request, review_id)
+    if earlier:
+        offset = sum(len(r.findings) for r in earlier["results"])
+        repair_results = [_shift(r, offset) for r in repair_results]
 
     # ── Step 2b: Auto-deliver fixes per fix_delivery setting ──
     fix_deliveries = await fix_applicator.auto_deliver_repairs(
@@ -284,15 +338,30 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
 
     logger.info(f"Review {review_id} completed: {message}")
 
-    # Store results globally for fix application later
-    _review_store[review_id] = {
-        "results": results,
-        "repair_results": repair_results,
-        "request": request,
-    }
+    # Store results globally for fix application later. A later audit batch is
+    # added to the same record, which a running on-demand repair may also hold.
+    if earlier:
+        review = earlier
+        review["results"] = review["results"] + results
+        review["repair_results"] = review["repair_results"] + repair_results
+        review["request"] = request.model_copy(update={
+            "diff": f"{review['request'].diff}\n\n{diff}",
+            "changed_files": review["request"].changed_files + changed_files,
+        })
+        found = sum(len(r.findings) for r in review["results"])
+        saved_message = f"{found} total issue(s) found in {len(review['request'].changed_files)} files"
+    else:
+        review = {
+            "results": results,
+            "repair_results": repair_results,
+            "request": request,
+            "started_at": started_at,
+        }
+        saved_message = message
+    _review_store[review_id] = review
     history_store.save_review(
-        review_id, status="completed", request=request, started_at=started_at,
-        results=results, repair_results=repair_results, message=message,
+        review_id, status="completed", request=review["request"], started_at=review["started_at"],
+        results=review["results"], repair_results=review["repair_results"], message=saved_message,
     )
 
     return ReviewAPIResponse(

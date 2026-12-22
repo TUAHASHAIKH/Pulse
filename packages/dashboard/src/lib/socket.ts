@@ -348,7 +348,7 @@ export function usePulseSocket() {
 
     const reviewId = reviewStarted.payload.review_id;
     const allStarts = events.filter((e) => e.type === "review_started" && e.payload.review_id === reviewId);
-    const allCompletions = events.filter((e) => e.type === "review_completed" && e.payload.review_id === reviewId);
+    const allCompletions = events.filter((e) => e.type === "review_completed" && e.payload.review_id === reviewId); // newest first
     const cancelEvent = events.find((e) => e.type === "review_cancelled" && e.payload.review_id === reviewId);
     const cancelled = Boolean(cancelEvent);
     const failEvent = events.find((e) => e.type === "review_failed" && e.payload.review_id === reviewId);
@@ -367,7 +367,8 @@ export function usePulseSocket() {
       startedAt: allStarts[allStarts.length - 1].timestamp, // oldest start event
       completedAt: cancelEvent?.timestamp ?? failEvent?.timestamp ?? (allCompletions.length > 0 ? allCompletions[0].timestamp : undefined), // newest completion
       totalFindings,
-      results: allCompletions.flatMap((e) => e.payload.results || []),
+      // oldest batch first: repairs point at findings by their number in this order
+      results: [...allCompletions].reverse().flatMap((e) => e.payload.results || []),
       isActive,
       cancelled,
       error: failEvent ? failEvent.payload.error || "The review could not run" : undefined,

@@ -118,7 +118,7 @@ export async function reviewCommand(options: {
             severity: string;
             title: string;
             file: string;
-            description: string;
+            explanation: string;
           }>;
         }>;
       };
@@ -188,7 +188,7 @@ export async function reviewCommand(options: {
           const badge = severityColor(` ${finding.severity.toUpperCase()} `);
           console.log(`    ${badge} ${chalk.white(finding.title)}`);
           console.log(`         ${PULSE_DIM(finding.file)}`);
-          console.log(`         ${PULSE_GRAY(finding.description)}`);
+          console.log(`         ${PULSE_GRAY(finding.explanation)}`);
         }
       }
     } catch (err: unknown) {
@@ -277,7 +277,7 @@ export async function reviewCommand(options: {
           severity: string;
           title: string;
           file: string;
-          description: string;
+          explanation: string;
         }>;
       }>;
     };
@@ -338,7 +338,7 @@ export async function reviewCommand(options: {
         const badge = severityColor(` ${finding.severity.toUpperCase()} `);
         console.log(`    ${badge} ${chalk.white(finding.title)}`);
         console.log(`         ${PULSE_DIM(finding.file)}`);
-        console.log(`         ${PULSE_GRAY(finding.description)}`);
+        console.log(`         ${PULSE_GRAY(finding.explanation)}`);
       }
     }
   } catch (err: unknown) {

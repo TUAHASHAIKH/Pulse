@@ -6,6 +6,7 @@ and Docker are replaced with fakes, so the tests need no keys and cost nothing.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -15,13 +16,14 @@ import httpx
 import pytest
 
 from app import settings_store
-from app.agents import architect_agent, repair_runner, review_runner
+from app.agents import architect_agent, on_demand_repair, repair_runner, review_runner
 from app.agents.formatter import format_as_github_comment
+from app.graph import builder as graph_builder
 from app.integrations import llm_client as llm_module
 from app.integrations.llm_client import LLMResponse
 from app.main import app, settings
 from app.models.agent_models import (
-    AgentResult, Finding, RepairStatus, ReviewAPIResponse, ReviewRequest, ReviewSource, Severity, TokenUsage,
+    AgentResult, Finding, RepairResult, RepairStatus, ReviewAPIResponse, ReviewRequest, ReviewSource, Severity, TokenUsage,
 )
 from app.utils.prompts import get_prompt_path
 from app.webhooks import github_handler
@@ -52,6 +54,19 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(review_runner, "_review_store", {})
     monkeypatch.setattr(review_runner, "get_project_root", lambda: str(tmp_path))
     monkeypatch.setattr(settings, "github_webhook_secret", SECRET)
+    _pr_code(monkeypatch, None)
+
+
+def _pr_code(monkeypatch, folder):
+    """Stand in for downloading a pull request's code; None = the download fails."""
+    @contextlib.asynccontextmanager
+    async def snapshot(repo, number, sha=None):
+        if folder is None:
+            raise RuntimeError("no network in tests")
+        yield str(folder), sha or "abc"
+
+    for module in (review_runner, on_demand_repair):
+        monkeypatch.setattr(module, "pr_snapshot", snapshot)
 
 
 def _client():
@@ -292,15 +307,17 @@ def test_clean_review_comment_says_so():
 
 # ─── Repair loop (simulated sandbox) ───
 
-def _repair(monkeypatch, tmp_path, passes_on):
+def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_code=None):
     """Run the real retry loop against a fake sandbox whose tests pass on attempt `passes_on`."""
-    (tmp_path / "app.py").write_text("x = eval(y)\n", encoding="utf-8")
+    (tmp_path / file).write_text("x = eval(y)\n", encoding="utf-8")
     log = {"created": 0, "cleaned": 0, "errors_seen": []}
 
     class Result:
         def __init__(self, ok):
             self.passed, self.exit_code, self.stderr = ok, 0 if ok else 1, ""
             self.stdout = "1 passed" if ok else f"FAILED attempt {log['created']}"
+            if output is not None:
+                self.stdout, self.exit_code, self.passed = output, exit_code, exit_code == 0
 
     class FakeDocker:
         async def is_available(self):
@@ -326,10 +343,10 @@ def _repair(monkeypatch, tmp_path, passes_on):
     monkeypatch.setattr(repair_runner, "docker_runner", FakeDocker())
     monkeypatch.setattr(repair_runner.repair_agent, "generate_fix", fake_fix)
     monkeypatch.setattr(repair_runner, "_validate_patch_or_error", lambda p, *a: (True, "", p))
-    finding = Finding(file="app.py", line=1, severity=Severity.CRITICAL, category="code-injection", title="eval",
+    finding = Finding(file=file, line=1, severity=Severity.CRITICAL, category="code-injection", title="eval",
                       explanation="x", suggested_fix="", confidence=0.9, evidence="x = eval(y)")
     result = asyncio.run(repair_runner.run_repair(
-        finding=finding, diff="", finding_index=0, project_path=str(tmp_path), changed_files=["app.py"]))
+        finding=finding, diff="", finding_index=0, project_path=str(tmp_path), changed_files=[file, "other.py"]))
     return result, log
 
 
@@ -344,3 +361,117 @@ def test_repair_stops_after_three_attempts_and_cleans_up(monkeypatch, tmp_path):
     result, log = _repair(monkeypatch, tmp_path, passes_on=99)
     assert result.status == RepairStatus.FAILED and result.attempts_taken == 3
     assert log["created"] == log["cleaned"] == 3
+
+
+@pytest.mark.parametrize("file", ["Main.java", "main.go", "app.rb"])
+def test_fix_in_a_language_without_a_test_command_is_never_verified(monkeypatch, tmp_path, file):
+    """It used to run `echo ... && exit 0` and call the fix verified."""
+    result, log = _repair(monkeypatch, tmp_path, passes_on=1, file=file)
+    assert result.status == RepairStatus.UNVERIFIED and not result.tests_passed
+    assert log["created"] == 0 and file in result.test_output
+
+
+@pytest.mark.parametrize("file,output,code", [
+    ("app.py", "no tests ran in 0.00s", 5),
+    ("app.js", 'npm error Missing script: "test"', 1),
+    ("app.js", "> shop@1.0.0 test\n> echo 'Error: no test specified' && exit 1\n\nError: no test specified", 1),
+    ("app.js", "No tests found, exiting with code 0", 0),
+])
+def test_project_without_tests_gives_an_unverified_fix(monkeypatch, tmp_path, file, output, code):
+    result, log = _repair(monkeypatch, tmp_path, passes_on=1, file=file, output=output, exit_code=code)
+    assert result.status == RepairStatus.UNVERIFIED and result.attempts_taken == 1
+    assert "No tests were found" in result.test_output and log["created"] == log["cleaned"] == 1
+
+
+def test_failing_tests_still_fail_the_repair(monkeypatch, tmp_path):
+    result, _ = _repair(monkeypatch, tmp_path, passes_on=1, output="1 failed: no tests for this found", exit_code=1)
+    assert result.status == RepairStatus.FAILED
+
+
+# ─── Pull requests are repaired from their own code ───
+
+def _pr_review(monkeypatch, tmp_path):
+    """Review PR 7 with auto-repair on. Returns the folders the repairs worked in."""
+    _fake_llm(monkeypatch)
+    (tmp_path / ".pulse" / "settings.json").write_text(json.dumps({"static_analysis": False}), encoding="utf-8")
+    folders = []
+
+    async def diff(repo, number):
+        return DIFF
+
+    async def files(repo, number):
+        return [{"filename": "src/users.js"}]
+
+    async def comment(repo, number, body):
+        pass
+
+    async def repair(finding, finding_index, project_path=None, **kwargs):
+        folders.append(project_path)
+        return RepairResult(finding_index=finding_index, status=RepairStatus.UNVERIFIED, patch="p")
+
+    monkeypatch.setattr(review_runner.github_client, "fetch_pr_diff", diff)
+    monkeypatch.setattr(review_runner.github_client, "fetch_pr_files", files)
+    monkeypatch.setattr(review_runner.github_client, "post_pr_comment", comment)
+    monkeypatch.setattr(graph_builder, "run_repair", repair)
+    monkeypatch.setattr(on_demand_repair, "run_repair", repair)
+    response = asyncio.run(review_runner.run_review(
+        ReviewRequest(diff="", repo="acme/shop", pr_number=7, head_sha="abc", source=ReviewSource.GITHUB_PR)))
+    return response, folders
+
+
+def test_pull_request_is_repaired_from_its_own_code(monkeypatch, tmp_path):
+    code = tmp_path / "pr-code"
+    code.mkdir()
+    _pr_code(monkeypatch, code)
+    response, folders = _pr_review(monkeypatch, tmp_path)
+    assert folders and set(folders) == {str(code)}
+
+    # a repair asked for later uses the same commit, also after a restart
+    monkeypatch.setattr(review_runner, "_review_store", {})
+    folders.clear()
+
+    async def go():
+        assert on_demand_repair.start_repair(response.review_id, 0)[0]
+        await asyncio.gather(*on_demand_repair._running.values())
+
+    asyncio.run(go())
+    assert folders == [str(code)]
+    assert review_runner.get_review(response.review_id)["request"].head_sha == "abc"
+
+
+def test_pull_request_is_not_repaired_from_the_local_copy(monkeypatch, tmp_path):
+    response, folders = _pr_review(monkeypatch, tmp_path)  # the download fails
+    assert response.status == "completed" and sum(len(r.findings) for r in response.results) == 3
+    assert folders == [] and response.repair_results == []
+
+
+# ─── Full audit in several batches ───
+
+def test_audit_keeps_every_batch(monkeypatch):
+    events = _record_events(monkeypatch)
+
+    class Graph:
+        async def ainvoke(self, state):
+            file = state["changed_files"][0]
+            finding = Finding(file=file, line=1, severity=Severity.WARNING, category="bug", title=file,
+                              explanation="x", suggested_fix="", confidence=0.9)
+            return {"results": [AgentResult(agent_name="security", findings=[finding, finding])],
+                    "repair_results": [RepairResult(finding_index=1, finding_indices=[0, 1], patch=file)]}
+
+    monkeypatch.setattr(review_runner, "review_graph", Graph())
+    for file in ("one.py", "two.py"):
+        asyncio.run(review_runner.run_review(ReviewRequest(
+            review_id="audit1", diff=f"## File: {file}", changed_files=[file], source=ReviewSource.FULL_AUDIT)))
+
+    for restarted in (False, True):
+        if restarted:
+            monkeypatch.setattr(review_runner, "_review_store", {})
+        review = review_runner.get_review("audit1")
+        assert review["request"].changed_files == ["one.py", "two.py"]
+        titles = [f.title for r in review["results"] for f in r.findings]
+        assert titles == ["one.py", "one.py", "two.py", "two.py"]
+        # each repair still belongs to a finding of its own file
+        assert [(r.patch, titles[r.finding_index], r.finding_indices) for r in review["repair_results"]] == [
+            ("one.py", "one.py", [0, 1]), ("two.py", "two.py", [2, 3])]
+    completed = [data for name, data in events if name == "review_completed"]
+    assert [d["repair_results"][0]["finding_index"] for d in completed] == [1, 3]
