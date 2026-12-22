@@ -5,6 +5,7 @@ Manages ephemeral Docker containers for safely testing repair patches.
 Each repair attempt gets its own container that is destroyed afterwards.
 
 Lifecycle:
+  0. prepare()         — Install the project's packages once, into a saved image
   1. create_sandbox()  — Pull/build image, create container with project files
   2. apply_patch()     — Write and apply a unified diff inside the container
   3. run_tests()       — Execute the test command and capture output
@@ -13,17 +14,21 @@ Lifecycle:
 Safety:
   - Containers have CPU and memory limits
   - Hard 60-second timeout on test execution
-  - No network access from inside the container (--network=none)
+  - No network access from inside the container (--network=none). Only prepare()
+    has network, and it never holds the project's code (see test_plan.py)
   - Container is destroyed after every attempt
 """
 
 import asyncio
-import tempfile
+import io
 import os
+import tarfile
+import time
 from pathlib import Path
 from typing import Optional
 from dataclasses import dataclass
 
+from app.sandbox.test_plan import TestPlan
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.sandbox")
@@ -37,10 +42,18 @@ CONTAINER_TIMEOUT = 60  # seconds
 CONTAINER_MEMORY = "512m"
 CONTAINER_CPUS = "1.0"
 
+# Installing packages (prepare)
+DEPS_IMAGE = "pulse-deps"
+INSTALL_TIMEOUT = 300  # seconds
+INSTALL_MEMORY = "2g"
+KEEP_DEPS_IMAGES = 5
+
 
 @dataclass
 class TestResult:
     """Result of running tests inside the sandbox."""
+    __test__ = False  # not a pytest class
+
     passed: bool
     exit_code: int
     stdout: str
@@ -60,6 +73,7 @@ class DockerRunner:
         self._client = None
         self._image_built = False
         self._image_lock: Optional[asyncio.Lock] = None  # repairs can run concurrently
+        self._install_lock: Optional[asyncio.Lock] = None
 
     def _get_client(self):
         """Lazy-init the Docker client."""
@@ -122,13 +136,108 @@ class DockerRunner:
         except Exception as e:
             raise RuntimeError(f"Failed to build sandbox image: {e}")
 
-    async def create_sandbox(self, project_path: Optional[str] = None) -> str:
+    async def prepare(self, plan: TestPlan) -> tuple[str, str]:
+        """
+        Install the packages of `plan` and save the result as an image, reused
+        while the package lists stay the same.
+
+        Returns (image to test in, what could not be installed or ""). A failed
+        install is not an error here: the plain image is returned, and the test
+        run before the fix shows whether the packages were needed.
+        """
+        await self.ensure_image()
+        left_out = f"Not installed (URL, git or local path): {', '.join(plan.left_out[:5])}" if plan.left_out else ""
+        if not plan.needs_install:
+            return SANDBOX_IMAGE, left_out
+        if self._install_lock is None:
+            self._install_lock = asyncio.Lock()
+        async with self._install_lock:  # parallel repairs share one install
+            image, problem = await self._install(plan)
+        return image, "\n".join(p for p in (problem, left_out) if p)
+
+    async def _install(self, plan: TestPlan) -> tuple[str, str]:
+        client = self._get_client()
+        loop = asyncio.get_event_loop()
+        base = client.images.get(SANDBOX_IMAGE).id.split(":")[-1][:12]
+        name = f"{DEPS_IMAGE}:{base}-{plan.key}"
+
+        def saved_problem() -> Optional[str]:
+            try:
+                return client.images.get(name).labels.get("pulse.problem", "")
+            except Exception:
+                return None
+
+        problem = await loop.run_in_executor(None, saved_problem)
+        if problem is not None:
+            logger.info("The project's packages are already installed")
+            return name, problem
+
+        logger.info(f"Installing the project's packages ({plan.language})...")
+        started = time.time()
+        container = None
+        try:
+            container = await loop.run_in_executor(None, lambda: client.containers.create(
+                image=SANDBOX_IMAGE,
+                command="sleep infinity",
+                detach=True,
+                mem_limit=INSTALL_MEMORY,
+                nano_cpus=int(2e9),
+                working_dir="/workspace",
+            ))
+            await loop.run_in_executor(None, container.start)
+
+            archive = io.BytesIO()
+            with tarfile.open(fileobj=archive, mode="w") as tar:
+                for path, data in plan.files.items():
+                    info = tarfile.TarInfo(path.lstrip("/"))
+                    info.size, info.mode = len(data), 0o644
+                    tar.addfile(info, io.BytesIO(data))
+            await loop.run_in_executor(None, lambda: container.put_archive("/", archive.getvalue()))
+
+            done = await asyncio.wait_for(
+                loop.run_in_executor(None, lambda: container.exec_run(
+                    ["bash", "-c", plan.install_script], workdir=plan.install_dir)),
+                timeout=INSTALL_TIMEOUT,
+            )
+            output = (done.output or b"").decode("utf-8", errors="replace").strip()
+            if done.exit_code != 0:
+                logger.warning(f"Installing packages failed: {output[-500:]}")
+                return SANDBOX_IMAGE, f"The project's packages could not be installed: {output[-400:]}"
+
+            missing = [l.split(" ", 1)[1] for l in output.splitlines() if l.startswith("PULSE_NOT_INSTALLED ")]
+            problem = f"Not installed: {', '.join(missing[:10])}" if missing else ""
+            await loop.run_in_executor(None, lambda: container.commit(
+                repository=DEPS_IMAGE, tag=name.split(":")[1], conf={"Labels": {"pulse.problem": problem}}))
+            await loop.run_in_executor(None, self._prune_deps_images)
+            logger.info(f"Packages installed in {time.time() - started:.0f}s")
+            return name, problem
+        except asyncio.TimeoutError:
+            return SANDBOX_IMAGE, f"Installing the project's packages took over {INSTALL_TIMEOUT} seconds"
+        except Exception as e:
+            logger.warning(f"Installing packages failed: {e}")
+            return SANDBOX_IMAGE, f"The project's packages could not be installed: {str(e)[:300]}"
+        finally:
+            if container is not None:
+                await self.cleanup(container.id)
+
+    def _prune_deps_images(self) -> None:
+        """Keep the newest few: each holds a project's packages and can be large."""
+        client = self._get_client()
+        images = sorted(client.images.list(name=DEPS_IMAGE), key=lambda i: i.attrs.get("Created", ""), reverse=True)
+        for image in images[KEEP_DEPS_IMAGES:]:
+            try:
+                client.images.remove(image.id)
+            except Exception as e:  # e.g. in use by a running repair
+                logger.debug(f"Kept {image.short_id}: {e}")
+
+    async def create_sandbox(self, project_path: Optional[str] = None, image: str = SANDBOX_IMAGE) -> str:
         """
         Create an ephemeral Docker container for testing.
 
         Args:
             project_path: Optional path to the project directory to copy in.
                          If None, creates an empty workspace.
+            image: The image from prepare(), with the project's packages.
 
         Returns:
             Container ID
@@ -138,13 +247,14 @@ class DockerRunner:
 
         logger.info("Creating sandbox container...")
 
+        container = None
         try:
             # Create container with resource limits and no network
             loop = asyncio.get_event_loop()
             container = await loop.run_in_executor(
                 None,
                 lambda: client.containers.create(
-                    image=SANDBOX_IMAGE,
+                    image=image,
                     command="sleep infinity",  # Keep alive for commands
                     detach=True,
                     mem_limit=CONTAINER_MEMORY,
@@ -167,14 +277,15 @@ class DockerRunner:
                 raise RuntimeError("Sandbox container created but ID is missing")
             return str(container_id)
 
-        except Exception as e:
+        except BaseException as e:
+            if container is not None and container.id:  # never leave a half-made one behind
+                await self.cleanup(container.id)
+            if not isinstance(e, Exception):
+                raise
             raise RuntimeError(f"Failed to create sandbox container: {e}")
 
     async def _copy_to_container(self, container, project_path: str) -> None:
         """Copy project files into the container's /workspace."""
-        import tarfile
-        import io
-
         logger.info(f"Copying project files from {project_path}...")
 
         # Create a tar archive of the project
@@ -186,7 +297,7 @@ class DockerRunner:
                     d for d in dirs
                     if d not in {
                         '.pulse',  # holds the user's API keys
-                        'node_modules', '.git', '.venv', '__pycache__',
+                        'node_modules', '.git', '.venv', 'venv', '__pycache__',
                         '.next', 'dist', 'build', '.pytest_cache',
                     }
                 ]
@@ -279,8 +390,6 @@ class DockerRunner:
         Returns:
             TestResult with pass/fail status and output
         """
-        import time
-
         client = self._get_client()
         container = client.containers.get(container_id)
 
