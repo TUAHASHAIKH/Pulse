@@ -23,6 +23,10 @@ export interface PidInfo {
   startedAt: string;
 }
 
+// Pulse has no login, so only this computer may connect to it. 0.0.0.0 would let
+// anyone on the same network read reviews and use the owner's API key.
+const HOST = "127.0.0.1";
+
 export interface SpawnOptions {
   orchestratorPort: number;
   dashboardPort: number;
@@ -43,7 +47,7 @@ export function spawnOrchestrator(opts: SpawnOptions): ChildProcess {
     uvicorn,
     [
       "app.main:app",
-      "--host", "0.0.0.0",
+      "--host", HOST,
       "--port", String(opts.orchestratorPort),
     ],
     {
@@ -106,13 +110,13 @@ export function spawnDashboard(opts: SpawnOptions): ChildProcess {
       env: {
         ...process.env,
         PORT: String(opts.dashboardPort),
-        HOSTNAME: "0.0.0.0",
+        HOSTNAME: HOST,
       },
     });
   } else {
     // Fallback: run `npx next start` from the dashboard directory
     const npx = process.platform === "win32" ? "npx.cmd" : "npx";
-    child = spawn(npx, ["next", "start", "-p", String(opts.dashboardPort)], {
+    child = spawn(npx, ["next", "start", "-H", HOST, "-p", String(opts.dashboardPort)], {
       cwd: opts.dashboardDir,
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env },
