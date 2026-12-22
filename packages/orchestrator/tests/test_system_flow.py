@@ -310,12 +310,13 @@ def test_clean_review_comment_says_so():
 def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_code=None):
     """Run the real retry loop against a fake sandbox whose tests pass on attempt `passes_on`."""
     (tmp_path / file).write_text("x = eval(y)\n", encoding="utf-8")
-    log = {"created": 0, "cleaned": 0, "errors_seen": []}
+    log = {"created": 0, "cleaned": 0, "attempts": 0, "errors_seen": []}
+    patched = set()
 
     class Result:
         def __init__(self, ok):
             self.passed, self.exit_code, self.stderr = ok, 0 if ok else 1, ""
-            self.stdout = "1 passed" if ok else f"FAILED attempt {log['created']}"
+            self.stdout = "1 passed" if ok else f"FAILED test_app.py::t{log['attempts']} - attempt {log['attempts']}"
             if output is not None:
                 self.stdout, self.exit_code, self.passed = output, exit_code, exit_code == 0
 
@@ -323,15 +324,20 @@ def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_c
         async def is_available(self):
             return True
 
-        async def create_sandbox(self, path):
+        async def prepare(self, plan):
+            return "image", ""
+
+        async def create_sandbox(self, path, image):
             log["created"] += 1
             return f"box{log['created']}"
 
         async def apply_patch(self, box, patch):
+            patched.add(box)
+            log["attempts"] += 1
             return True
 
         async def run_tests(self, box, command):
-            return Result(log["created"] == passes_on)
+            return Result(box in patched and log["attempts"] == passes_on)
 
         async def cleanup(self, box):
             log["cleaned"] += 1
@@ -353,14 +359,15 @@ def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_c
 def test_repair_retries_with_the_test_output_until_tests_pass(monkeypatch, tmp_path):
     result, log = _repair(monkeypatch, tmp_path, passes_on=2)
     assert result.status == RepairStatus.SUCCEEDED and result.attempts_taken == 2
-    assert "FAILED attempt 1" in log["errors_seen"][1][0]
-    assert log["created"] == log["cleaned"] == 2
+    assert "attempt 1" in log["errors_seen"][1][0]
+    assert log["created"] == log["cleaned"] == 3  # one run before the fix, then two attempts
+    assert "Before the fix: 1 test(s) failed" in result.test_output
 
 
 def test_repair_stops_after_three_attempts_and_cleans_up(monkeypatch, tmp_path):
     result, log = _repair(monkeypatch, tmp_path, passes_on=99)
     assert result.status == RepairStatus.FAILED and result.attempts_taken == 3
-    assert log["created"] == log["cleaned"] == 3
+    assert log["created"] == log["cleaned"] == 4
 
 
 @pytest.mark.parametrize("file", ["Main.java", "main.go", "app.rb"])
@@ -384,7 +391,7 @@ def test_project_without_tests_gives_an_unverified_fix(monkeypatch, tmp_path, fi
 
 
 def test_failing_tests_still_fail_the_repair(monkeypatch, tmp_path):
-    result, _ = _repair(monkeypatch, tmp_path, passes_on=1, output="1 failed: no tests for this found", exit_code=1)
+    result, _ = _repair(monkeypatch, tmp_path, passes_on=1, output="FAILED test_app.py::t - no tests for this found\n1 failed", exit_code=1)
     assert result.status == RepairStatus.FAILED
 
 

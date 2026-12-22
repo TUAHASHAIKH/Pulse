@@ -4,8 +4,10 @@ Pulse Orchestrator — Repair Runner
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.agents import repair_agent
@@ -13,6 +15,8 @@ from app.agents.repair_planner import _evidence_lines
 from app.context.context_builder import _resolve_file
 from app.models.agent_models import Finding, RepairResult, RepairStatus
 from app.sandbox.docker_runner import docker_runner
+from app.sandbox.test_plan import TestPlan, plan_tests
+from app.sandbox.test_verdict import TestRun, Verdict, describe, judge, read_run, why_unusable
 from app.settings_store import get_setting
 from app.utils.logger import setup_logger
 from app.validation.patch_validator import validate_patch
@@ -21,40 +25,46 @@ from app.ws.socket_server import emit_event
 
 logger = setup_logger("pulse.repair")
 
-DEFAULT_TEST_COMMANDS = {
-    "python": "cd /workspace && python -m pytest -x -q 2>&1",
-    "node": "cd /workspace && npm test 2>&1",
-}
-
-PYTEST_NO_TESTS = 5  # pytest's exit code when it collected nothing
-NO_TESTS_OUTPUT = re.compile(
-    r"""(?imx)
-      missing\ script:\s*["']?test\b            # npm: no "test" script
-    | ^\s*(?:error:\s*)?no\ test\ specified    # the script `npm init` writes
-    | could\ not\ read\ package\.json          # not a Node project
-    | ^\s*(?:error:\s*)?no\ tests?\ (?:files\ )?found\b   # jest, vitest, mocha
-    """
-)
+OUTPUT_LIMIT = 3000  # characters of test output the repair agent gets back
 
 
-def _detect_test_command(file: str) -> str | None:
-    """
-    The test command for the file being fixed, or None when Pulse has none for
-    its language. Another language's tests say nothing about this fix.
-    """
-    ext = file.rsplit(".", 1)[-1].lower() if "." in file else ""
-    if ext in {"py", "pyi"}:
-        return DEFAULT_TEST_COMMANDS["python"]
-    if ext in {"js", "ts", "jsx", "tsx", "mjs", "cjs", "mts", "cts"}:
-        return DEFAULT_TEST_COMMANDS["node"]
-    return None
+@dataclass
+class Baseline:
+    """The project as it is before a fix: where to test it and how its tests do."""
+    image: str
+    run: TestRun | None
+    setup_problem: str = ""  # packages that could not be installed
 
 
-def _ran_no_tests(result, test_command: str) -> bool:
-    """True when the command finished without running a single test."""
-    if "pytest" in test_command and result.exit_code == PYTEST_NO_TESTS:
-        return True
-    return bool(NO_TESTS_OUTPUT.search(result.stdout or ""))
+async def _measure_baseline(project_path: str | None, plan: TestPlan) -> Baseline:
+    """Install the packages and run the tests once without any fix."""
+    image, problem = await docker_runner.prepare(plan)
+    container_id = None
+    try:
+        container_id = await docker_runner.create_sandbox(project_path, image)
+        run = read_run(await docker_runner.run_tests(container_id, plan.command), plan.language)
+    except Exception as e:
+        logger.warning(f"Tests could not be run before the fix: {e}")
+        run = None
+    finally:
+        if container_id:
+            await docker_runner.cleanup(container_id)
+    logger.info(describe(run))
+    return Baseline(image, run, problem)
+
+
+async def _baseline(project_path: str | None, plan: TestPlan, shared: dict) -> Baseline:
+    """Repairs of one review share the result, so it is measured once per test command."""
+    key = (project_path, plan.command, plan.key)
+    if key not in shared:
+        shared[key] = asyncio.create_task(_measure_baseline(project_path, plan))
+    return await shared[key]
+
+
+def _tail(output: str) -> str:
+    """The end of the output: that is where test runners put the failures."""
+    output = output.strip()
+    return output if len(output) <= OUTPUT_LIMIT else "...\n" + output[-OUTPUT_LIMIT:]
 
 
 def _validate_patch_or_error(
@@ -116,12 +126,13 @@ async def run_repair(
     diff: str,
     changed_files: list[str],
     project_path: str | None = None,
-    test_command: str | None = None,
     related: list[tuple[int, Finding]] | None = None,
+    baselines: dict | None = None,
 ) -> RepairResult:
     """
     Repair `finding` (and the `related` findings in the same code, from the
-    repair planner) with one patch, tested in a sandbox.
+    repair planner) with one patch, tested in a sandbox. Repairs of one review
+    pass the same `baselines` dict to share the test run before the fix.
     """
     start_time = time.time()
     related = related or []
@@ -130,8 +141,8 @@ async def run_repair(
     title = " + ".join([finding.title, *(f.title for f in related_findings)])
     max_attempts = int(get_setting("repair_max_attempts", 3))
 
-    if not test_command:
-        test_command = _detect_test_command(finding.file)
+    plan = plan_tests(project_path, finding.file)
+    baselines = {} if baselines is None else baselines
 
     logger.info(
         f"Starting repair for finding '{finding.title}' "
@@ -181,7 +192,7 @@ async def run_repair(
     async def unverified(attempt: int, why: str) -> RepairResult:
         """The patch fits the code, but no test ran: never call that verified."""
         duration = round(time.time() - start_time, 2)
-        logger.warning(f"{why} Marking the patch as UNVERIFIED")
+        logger.warning(f"Marking the patch as UNVERIFIED: {why.splitlines()[0]}")
         result = RepairResult(
             finding_index=finding_index,
             finding_indices=indices,
@@ -189,7 +200,7 @@ async def run_repair(
             finding_file=finding.file,
             patch=last_patch,
             explanation=last_explanation,
-            test_output=f"{why} The patch fits the code, but it was not tested.",
+            test_output=f"The patch fits the code, but tests did not confirm it.\n{why}",
             tests_passed=False,
             attempts_taken=attempt,
             status=RepairStatus.UNVERIFIED,
@@ -255,7 +266,7 @@ async def run_repair(
 
         if not docker_available:
             return await unverified(attempt, "Docker is not available.")
-        if not test_command:
+        if plan is None:
             return await unverified(attempt, f"Pulse has no test command for {finding.file}.")
 
         await emit_event("repair_attempt", {
@@ -270,7 +281,12 @@ async def run_repair(
 
         container_id = None
         try:
-            container_id = await docker_runner.create_sandbox(project_path)
+            baseline = await _baseline(project_path, plan, baselines)
+            unusable = why_unusable(baseline.run)
+            if unusable:
+                return await unverified(attempt, unusable)
+
+            container_id = await docker_runner.create_sandbox(project_path, baseline.image)
             patch_applied = await docker_runner.apply_patch(container_id, last_patch)
             if not patch_applied:
                 previous_errors.append(
@@ -278,12 +294,16 @@ async def run_repair(
                 )
                 continue
 
-            test_result = await docker_runner.run_tests(container_id, test_command)
+            test_result = await docker_runner.run_tests(container_id, plan.command)
+            after = read_run(test_result, plan.language)
+            verdict, reason = judge(baseline.run, after, finding.file)
 
-            if _ran_no_tests(test_result, test_command):
-                return await unverified(attempt, "No tests were found in the project.")
+            if verdict == Verdict.UNVERIFIED:
+                notes = [reason, baseline.setup_problem, _tail(after.output)]
+                return await unverified(attempt, "\n".join(n for n in notes if n))
 
-            if test_result.passed:
+            if verdict == Verdict.VERIFIED:
+                test_output = f"{describe(baseline.run)}\nWith the fix: all tests pass.\n\n{_tail(after.output)}"
                 duration = time.time() - start_time
                 result = RepairResult(
                     finding_index=finding_index,
@@ -292,7 +312,7 @@ async def run_repair(
                     finding_file=finding.file,
                     patch=last_patch,
                     explanation=last_explanation,
-                    test_output=test_result.stdout[:5000],
+                    test_output=test_output,
                     tests_passed=True,
                     attempts_taken=attempt,
                     status=RepairStatus.SUCCEEDED,
@@ -306,19 +326,16 @@ async def run_repair(
                     "attempt": attempt,
                     "patch": last_patch,
                     "explanation": last_explanation,
-                    "test_output": test_result.stdout[:2000],
+                    "test_output": test_output,
                     "confidence": last_confidence,
                     "duration": round(duration, 2),
                     "status": RepairStatus.SUCCEEDED.value,
                 })
                 return result
 
-            error_output = test_result.stdout or test_result.stderr
-            previous_errors.append(error_output[:3000])
-            logger.warning(
-                f"Repair attempt {attempt} failed — tests exited with "
-                f"code {test_result.exit_code}"
-            )
+            # reason first: the repair agent only gets the first 2000 characters
+            previous_errors.append(f"{reason}\n\n{_tail(after.output)[-1700:]}")
+            logger.warning(f"Repair attempt {attempt} failed: {reason}")
 
         except Exception as e:
             logger.error(f"Sandbox error on attempt {attempt}: {e}")

@@ -214,6 +214,8 @@ async def repair_node(state: ReviewState):
     concurrency = max(1, int(get_setting("repair_concurrency", 2)))
     sem = asyncio.Semaphore(concurrency)
 
+    baselines: dict = {}  # the test run before the fixes, shared by all of them
+
     async def repair_group(group):
         async with sem:
             (idx, finding), *related = group.items
@@ -225,6 +227,7 @@ async def repair_node(state: ReviewState):
                 changed_files=changed_files,
                 project_path=project_root,
                 related=related,
+                baselines=baselines,
             )
 
     repair_results = list(await asyncio.gather(*(repair_group(g) for g in groups)))
