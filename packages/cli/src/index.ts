@@ -28,6 +28,7 @@ import { reviewCommand } from "./commands/review.js";
 import { ciReviewCommand } from "./commands/ci.js";
 import { stopCommand } from "./commands/stop.js";
 import { statusCommand } from "./commands/status.js";
+import { guardCommand } from "./commands/guard.js";
 import { hooksCommand } from "./commands/hooks.js";
 import { cacheCommand } from "./commands/cache.js";
 import { getCliVersion } from "./utils/version.js";
@@ -102,6 +103,17 @@ program
       force: opts.force,
       push: opts.push,
     });
+  });
+
+// ─── pulse guard ───
+
+program
+  .command("guard")
+  .description("Watch live apps in Docker and report problems (changes nothing)")
+  .argument("[apps...]", "Container names (default: containers labelled pulse.guard=true)")
+  .option("--interval <seconds>", "Seconds between checks", "3")
+  .action(async (apps: string[], opts) => {
+    await guardCommand(apps, opts);
   });
 
 // ─── pulse hooks ───

@@ -41,7 +41,7 @@ import {
  * are bundled alongside the CLI at known relative paths.
  * When running in development, they're sibling packages in the monorepo.
  */
-function resolvePaths(): { orchestratorDir: string; dashboardDir: string } {
+export function resolvePaths(): { orchestratorDir: string; dashboardDir: string } {
   const __filename = fileURLToPath(import.meta.url);
   const __dirname = dirname(__filename);
 
