@@ -47,6 +47,12 @@ def _node_frames(lines: list[LogLine], start: int) -> tuple[list[str], str, int]
     return stack, file, number
 
 
+def own_files(stack: str) -> list[str]:
+    """The app's own files in a stack trace, in the order they appear."""
+    frames = (_NODE_FRAME.match(line) or _PYTHON_FRAME.match(line) for line in stack.splitlines())
+    return list(dict.fromkeys(f[1] for f in frames if f and not _is_library(f[1])))
+
+
 def _python_frames(lines: list[LogLine], end: int) -> tuple[list[str], str, int]:
     """The traceback above the error line. Its last own frame is where it failed."""
     first = end
