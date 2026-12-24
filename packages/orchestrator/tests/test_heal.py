@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 from app.agents import repair_agent, repair_runner
-from app.heal import __main__ as command
+from app.heal import __main__ as command, crash_test, healer
 from app.heal.git_code import HealError
 from app.heal.healer import as_finding, choose, heal, why_not
 from app.models.agent_models import TokenUsage
@@ -66,7 +66,7 @@ def lab(monkeypatch):
     """`runs` are the test results in order: first without the fix, then with it."""
     asked = []
 
-    def prepare(*runs, patch=PATCH, docker=True):
+    def prepare(*runs, patch=PATCH, docker=True, test=""):
         results = iter(runs)
 
         async def generate_fix(finding, diff, **kwargs):
@@ -83,8 +83,13 @@ def lab(monkeypatch):
                 passed, output = next(results)
                 return TestResult(passed=passed, exit_code=0 if passed else 1, stdout=output, stderr="", duration_seconds=0)
 
+        async def ask(question, refused):
+            return {"test": test, "explanation": ""}
+
         monkeypatch.setattr(repair_agent, "generate_fix", generate_fix)
-        monkeypatch.setattr(repair_runner, "docker_runner", Docker())
+        monkeypatch.setattr(crash_test, "ask", ask)
+        for module in (repair_runner, crash_test, healer):
+            monkeypatch.setattr(module, "docker_runner", Docker())
         return asked
     return prepare
 
@@ -120,6 +125,30 @@ def test_passing_tests_that_never_showed_the_crash_prove_nothing(project, lab, b
     assert command.report(repair, project) == 0
     out = capsys.readouterr().out
     assert "NOT PROVEN" in out and "VERIFIED" not in out
+
+
+LIKE_LIVE = (False, f"not ok 1 - empty cart\n  TypeError: {MESSAGE}\n    at total (/workspace/cart.js:2:16)")
+
+
+def test_a_new_test_proves_the_fix_and_comes_with_it(project, lab, capsys):
+    # own tests pass; the new test fails twice; the first fix changes nothing; the second one works
+    asked = lab(PASSED, LIKE_LIVE, LIKE_LIVE, LIKE_LIVE, PASSED, PASSED, test="test('empty cart', () => {});")
+    repair, said = run(project, incident())
+    assert repair.status == "succeeded" and repair.crash_reproduced and repair.attempts == 2
+    assert repair.crash_test == "test/pulse-crash-20261225-010000-aaaa.test.js"
+    assert "empty cart" in asked[0][0].explanation and "Do not change it" in asked[0][0].explanation
+    assert git(project, "show", f"{repair.branch}:{repair.crash_test}") == "test('empty cart', () => {});"
+    assert set(git(project, "diff", "--name-only", "main", repair.branch).split()) == {"cart.js", repair.crash_test}
+    assert "failed with this crash before the fix" in git(project, "log", "-1", "--format=%B", repair.branch)
+    assert not (project / "test").exists()
+    assert command.report(repair, project) == 0 and "VERIFIED    Pulse's new test" in capsys.readouterr().out
+
+
+def test_a_fix_that_breaks_another_test_is_refused(project, lab):
+    broke = (False, "not ok 2 - adds up")
+    lab(PASSED, LIKE_LIVE, LIKE_LIVE, *[PASSED, broke] * 3, test="test('empty cart', () => {});")
+    repair, _ = run(project, incident())
+    assert repair.status == "failed" and repair.branch is None and not repair.crash_reproduced
 
 
 def test_without_docker_the_fix_is_unverified(project, lab):

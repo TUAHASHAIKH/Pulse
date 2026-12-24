@@ -34,7 +34,9 @@ def require_own_key() -> str:
 
 def report(repair: Repair, code_folder: Path) -> int:
     _say()
-    if repair.status == "succeeded" and repair.crash_reproduced:
+    if repair.status == "succeeded" and repair.crash_test:
+        _say("VERIFIED    Pulse's new test failed with this crash before the fix and passes with it. No other test broke.")
+    elif repair.status == "succeeded" and repair.crash_reproduced:
         _say("VERIFIED    The tests failed with this crash before the fix, and all pass with it.")
     elif repair.status == "succeeded":
         _say("NOT PROVEN  All tests pass with the fix, but none of them shows this crash.")
@@ -47,6 +49,10 @@ def report(repair: Repair, code_folder: Path) -> int:
     _say()
     _say(repair.patch.strip())
     _say()
+    if repair.crash_test:
+        _say(f"New test    {repair.crash_test}")
+        _say(repair.crash_test_code.strip())
+        _say()
     if repair.branch:
         _say(f"Branch      {repair.branch}  (on this computer only; nothing was pushed or merged)")
         _say(f"Look at it  git -C \"{code_folder}\" show {repair.branch}")
