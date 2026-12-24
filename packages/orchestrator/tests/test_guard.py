@@ -6,6 +6,7 @@ import pytest
 
 from app.sentinel import guard as guard_module
 from app.sentinel.detector import AppHistory
+from app.sentinel.docker_actions import ActionFailed
 from app.sentinel.docker_connector import DockerConnector, PlatformUnavailable, failing_since, parse_time, read_exits, read_log
 from app.sentinel.guard import Guard
 from app.sentinel.log_errors import find_errors, is_missing_setting
@@ -388,3 +389,119 @@ def test_guard_cannot_change_the_app():
 def test_log_scrubbing_keeps_ordinary_text():
     assert scrub_log("Unexpected token < in JSON at position 0") == "Unexpected token < in JSON at position 0"
     assert "abc12345" not in scrub_log("login with token=abc12345")
+
+
+# ─── Acting ───
+
+
+class FakeActions:
+    """Changes the fake platform the way Docker would."""
+
+    def __init__(self, platform, restart_helps=False, rollback_helps=True, fails=False):
+        self.platform, self.done = platform, []
+        self.restart_helps, self.rollback_helps, self.fails = restart_helps, rollback_helps, fails
+
+    def _settle(self, helps):
+        if helps:
+            self.platform.state = self.platform.state.model_copy(update={"health": "healthy", "running": True})
+
+    def restart(self, instance):
+        self.done.append("restart")
+        self._settle(self.restart_helps)
+        return "Restarted the app"
+
+    def roll_back(self, instance, target):
+        self.done.append("roll_back")
+        if self.fails:
+            raise ActionFailed("The app was put back as it was: broken")
+        release = target.model_copy(update={"created_at": self.platform.time, "restored": True})
+        self.platform.state = self.platform.state.model_copy(update={"instance": f"r{len(self.done)}", "release": release})
+        self._settle(self.rollback_helps)
+        return "Rolled back"
+
+
+@pytest.fixture
+def acting(tmp_path):
+    """An app whose good release has just been replaced by one that stops answering."""
+    def start(database_change=False, **kw):
+        platform = FakePlatform()
+        guard = Guard(platform, Store(tmp_path), [], say=lambda _: None, actions=FakeActions(platform, **kw))
+        run(platform, guard, 150)
+        platform.state = snap(instance="c2", image="img-bad", created=platform.time, health="unhealthy")
+        platform.state.release.database_change = database_change
+        return platform, guard, guard.actions.done
+    return start, tmp_path / ".pulse" / "incidents"
+
+
+def test_restart_that_helps(acting):
+    start, folder = acting
+    platform, guard, done = start(restart_helps=True)
+    run(platform, guard, 60)
+    assert done == ["restart"] and saved(folder)[0]["status"] == "healing"
+    run(platform, guard, 90)
+    [incident] = saved(folder)
+    assert incident["status"] == "recovered" and incident["actions"][0]["worked"] and not incident["watch_only"]
+
+
+def test_restart_that_does_not_help_is_followed_by_a_rollback(acting):
+    start, folder = acting
+    platform, guard, done = start()
+    run(platform, guard, 150)
+    [incident] = saved(folder)  # the rollback belongs to the same incident
+    assert done == ["restart", "roll_back"] and incident["status"] == "recovered"
+    assert incident["rolled_back_to"]["image_id"] == "img-good"
+
+
+def test_when_nothing_helps_guard_stops_and_asks(acting):
+    start, folder = acting
+    platform, guard, done = start(rollback_helps=False)
+    run(platform, guard, 900)
+    assert done == ["restart", "roll_back"]
+    [incident] = saved(folder)
+    assert incident["status"] == "needs_person"
+
+
+def test_a_failed_action_is_not_repeated(acting):
+    start, folder = acting
+    platform, guard, done = start(fails=True)
+    run(platform, guard, 300)
+    assert done == ["restart", "roll_back"]
+    [incident] = saved(folder)
+    assert incident["status"] == "needs_person" and not incident["actions"][1]["worked"]
+
+
+def test_no_rollback_after_a_database_change(acting):
+    start, folder = acting
+    platform, guard, done = start(database_change=True)
+    run(platform, guard, 300)
+    assert done == ["restart"] and "database" in saved(folder)[0]["decision"]["reason"]
+
+
+def test_at_most_three_actions_in_half_an_hour(acting):
+    start, folder = acting
+    platform, guard, done = start(restart_helps=True)
+    for _ in range(5):  # it recovers each time, then fails again
+        run(platform, guard, 150)
+        platform.state = platform.state.model_copy(update={"health": "unhealthy"})
+    assert done == ["restart"] * 3
+    assert any(i["status"] == "needs_person" for i in saved(folder))
+
+
+def test_no_action_when_the_limit_cannot_be_checked(acting):
+    start, folder = acting
+    platform, guard, done = start()
+    path = guard.store._actions
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("damaged", encoding="utf-8")
+    run(platform, guard, 30)
+    assert done == [] and saved(folder)[0]["status"] == "needs_person"
+
+
+def test_a_new_deployment_during_an_incident_starts_afresh(acting):
+    start, folder = acting
+    platform, guard, done = start(rollback_helps=False)
+    run(platform, guard, 60)
+    platform.state = snap(instance="c9", image="img-fixed", created=platform.time)
+    run(platform, guard, 150)
+    assert [i["status"] for i in saved(folder)] == ["recovered"]
+    assert guard.store.last_good("shop", Release(image_id="next")).image_id == "img-fixed"

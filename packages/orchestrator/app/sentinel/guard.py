@@ -8,15 +8,17 @@ from datetime import datetime
 from typing import Callable, Optional, Protocol
 
 from app.sentinel.detector import CRASH_WINDOW, ERROR_WINDOW, AppHistory
+from app.sentinel.docker_actions import ActionFailed
 from app.sentinel.docker_connector import PlatformUnavailable
 from app.sentinel.log_errors import LogLine, find_errors
-from app.sentinel.models import Action, Decision, Exit, Incident, Problem, Snapshot, TimelineEntry
-from app.sentinel.rules import decide, is_recent
+from app.sentinel.models import Action, ActionTaken, Decision, Exit, Incident, Problem, Release, Snapshot, TimelineEntry
+from app.sentinel.rules import after_failure, decide, is_recent
 from app.sentinel.store import Store
 from app.validation.secret_scrub import scrub_log
 
 HEALTHY_FOR = 120       # no problem for this long: recovered, or a good release
 LOG_TAIL = 60           # lines kept with an incident
+MAX_ACTIONS, LIMIT_WINDOW = 3, 30 * 60  # per app
 MAX_WAIT = 60           # longest pause between attempts to reach the platform
 
 
@@ -30,6 +32,13 @@ class Connector(Protocol):
     def snapshot(self, app: str) -> Optional[Snapshot]: ...
     def exits(self, instance: str, since: float, until: float) -> list[Exit]: ...
     def logs(self, instance: str, since: float) -> list[LogLine]: ...
+
+
+class Actions(Protocol):
+    """What Guard may do on a platform, when the owner allows it. There is no delete."""
+
+    def restart(self, instance: str) -> str: ...
+    def roll_back(self, instance: str, target: Release) -> str: ...
 
 
 def describe(decision: Decision) -> str:
@@ -48,16 +57,18 @@ class _Watched:
         self.quiet_since: Optional[float] = None
         self.incident: Optional[Incident] = None
         self.last_kind = None
+        self.acted_at = 0.0
         self.missing = False
 
 
 class Guard:
-    def __init__(self, connector: Connector, store: Store, apps: list[str], say: Callable[[str], None] = print) -> None:
+    def __init__(self, connector: Connector, store: Store, apps: list[str], say: Callable[[str], None] = print, actions: Optional[Actions] = None) -> None:
         self.connector = connector
         self.store = store
         self.names = apps
         self.apps: dict[str, _Watched] = {}
         self._say = say
+        self.actions = actions  # None: watch only
 
     def say(self, app: str, text: str) -> None:
         self._say(f"{datetime.now():%H:%M:%S}  {app}: {scrub_log(text)}")
@@ -70,7 +81,10 @@ class Guard:
                 if not connected:
                     self.connector.connect()
                     connected, wait = True, 1
-                    self._say("Connected. Watching only: Guard will not change anything.")
+                    if self.actions is None:
+                        self._say("Connected. Watching only: Guard will not change anything.")
+                    else:
+                        self._say(f"Connected. Guard may restart or roll back, at most {MAX_ACTIONS} times in {LIMIT_WINDOW // 60} minutes per app.")
                 self.check_all()
                 sleep(interval)
             except PlatformUnavailable as e:
@@ -102,7 +116,7 @@ class Guard:
         since = app.events_until if app.events_until is not None else now - CRASH_WINDOW
         exits = self.connector.exits(snapshot.instance, since, now)
         app.events_until = now
-        lines = self.connector.logs(snapshot.instance, now - ERROR_WINDOW)
+        lines = self.connector.logs(snapshot.instance, max(now - ERROR_WINDOW, app.acted_at))
         problem = app.history.observe(now, snapshot, exits, find_errors(lines))
         if problem:
             app.quiet_since = None
@@ -112,23 +126,28 @@ class Guard:
 
     def _on_problem(self, app: _Watched, now: float, snapshot: Snapshot, problem: Problem, lines: list[LogLine]) -> None:
         incident = app.incident
-        if incident and incident.release.image_id == snapshot.release.image_id:
-            if problem.kind != app.last_kind:  # the same incident, showing itself in another way
-                app.last_kind = problem.kind
-                incident.timeline.append(TimelineEntry(at=now, text=problem.title))
-                if incident.error is None and problem.error is not None:
-                    incident.error = problem.error
-                self.store.save(incident)
-                self.say(app.name, f"also: {problem.title}")
-            return
         if incident:
-            self._close(app, now, "A new release was deployed")
+            known = [incident.release.image_id, incident.rolled_back_to.image_id if incident.rolled_back_to else ""]
+            if snapshot.release.image_id not in known:
+                self._close(app, now, "A new release was deployed")
+                incident = None
+        if incident is None:
+            self._open(app, now, snapshot, problem, lines)
+        elif incident.status == "healing":
+            self._note(app, now, f"Still failing: {problem.title}")
+            began = problem.model_copy(update={"since": incident.started_at})
+            last_good = self.store.last_good(app.name, snapshot.release)
+            self._respond(app, after_failure(incident.actions[-1].action, began, snapshot.release, last_good), snapshot)
+        elif problem.kind != app.last_kind:  # the same incident, showing itself in another way
+            if incident.error is None:
+                incident.error = problem.error
+            self._note(app, now, f"Also: {problem.title}")
+        app.last_kind = problem.kind
 
-        decision = decide(problem, snapshot.release, self.store.last_good(app.name, snapshot.release))
+    def _open(self, app: _Watched, now: float, snapshot: Snapshot, problem: Problem, lines: list[LogLine]) -> None:
+        decision = decide(problem, snapshot.release, self.store.last_good(app.name, snapshot.release), snapshot.running)
         if is_recent(problem, snapshot.release):
             self.store.blame(app.name, snapshot.release)
-        would = f"Would {describe(decision)}. {decision.reason}"
-        app.last_kind = problem.kind
         app.incident = Incident(
             id=f"inc-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}",
             app=app.name,
@@ -140,19 +159,70 @@ class Guard:
             error=problem.error,
             logs="\n".join(text for _, text in lines[-LOG_TAIL:]),
             decision=decision,
+            watch_only=self.actions is None,
             timeline=[
                 TimelineEntry(at=problem.since, text="The problem started"),
                 TimelineEntry(at=now, text=problem.title),
-                TimelineEntry(at=now, text=would),
             ],
         )
         path = self.store.save(app.incident)
         self.say(app.name, f"PROBLEM  {problem.title}")
         if problem.error and problem.error.file:
             self.say(app.name, f"  in {problem.error.file}:{problem.error.line}")
-        self.say(app.name, f"  noticed after {max(0, now - problem.since):.0f} s")
-        self.say(app.name, f"  {would}")
-        self.say(app.name, f"  saved {path.name}")
+        self.say(app.name, f"  noticed after {max(0, now - problem.since):.0f} s, saved as {path.name}")
+        self._respond(app, decision, snapshot)
+
+    def _note(self, app: _Watched, at: float, text: str) -> None:
+        app.incident.timeline.append(TimelineEntry(at=at, text=text))
+        self.store.save(app.incident)
+        self.say(app.name, f"  {text}")
+
+    def _respond(self, app: _Watched, decision: Decision, snapshot: Snapshot) -> None:
+        incident, now = app.incident, self.connector.now()
+        incident.decision = decision
+        if self.actions is None:
+            self._note(app, now, f"Would {describe(decision)}. {decision.reason}")
+            return
+        if decision.action == Action.REPORT:
+            self._ask_for_help(app, now, decision.reason)
+            return
+        try:
+            recent = self.store.actions_since(app.name, now - LIMIT_WINDOW)
+            if recent < MAX_ACTIONS:
+                self.store.add_action(app.name, now)  # before acting: an attempt counts too
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            self._ask_for_help(app, now, f"Guard can't read or save its own action count, so it will not act ({e})")
+            return
+        if recent >= MAX_ACTIONS:
+            self._ask_for_help(app, now, f"Guard already acted {recent} times in {LIMIT_WINDOW // 60} minutes, so it stops here.")
+            return
+
+        self._note(app, now, f"Going to {describe(decision)}. {decision.reason}")
+        try:
+            if decision.action == Action.ROLL_BACK:
+                detail = self.actions.roll_back(snapshot.instance, decision.target)
+            else:
+                detail = self.actions.restart(snapshot.instance)
+            worked = True
+        except ActionFailed as e:
+            detail, worked = str(e), False
+        done = self.connector.now()
+        incident.actions.append(ActionTaken(at=now, action=decision.action, worked=worked, seconds=round(done - now, 1), detail=detail))
+        if not worked:
+            self._ask_for_help(app, done, detail)
+            return
+        incident.status = "healing"
+        if decision.action == Action.ROLL_BACK:
+            incident.rolled_back_to = decision.target
+        # what happened before the action says nothing about whether it helped
+        app.history = AppHistory()
+        app.events_until = app.acted_at = done
+        app.quiet_since = app.last_kind = None
+        self._note(app, done, f"{detail}. Checking that it helped")
+
+    def _ask_for_help(self, app: _Watched, at: float, why: str) -> None:
+        app.incident.status = "needs_person"
+        self._note(app, at, f"NEEDS A PERSON  {why}")
 
     def _on_quiet(self, app: _Watched, now: float, snapshot: Snapshot) -> None:
         if not snapshot.running or snapshot.health == "starting":
@@ -173,5 +243,5 @@ class Guard:
         incident.recovered_at = now
         incident.timeline.append(TimelineEntry(at=now, text=why))
         self.store.save(incident)
-        self.say(app.name, f"closed {incident.id}: {why.lower()}")
+        self.say(app.name, f"RECOVERED  {why} ({incident.id})")
         app.incident = app.last_kind = None
