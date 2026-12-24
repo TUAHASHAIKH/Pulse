@@ -1,0 +1,77 @@
+"""`pulse heal` runs this: python -m app.heal [incident] [--code folder]"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+from app.heal.git_code import HealError
+from app.heal.healer import Repair, choose, heal
+
+
+def _say(text: str = "") -> None:
+    print(text, flush=True)
+
+
+def require_own_key() -> str:
+    """
+    Only a key the owner set for this project: from `pulse init` or the environment.
+    Pulse can also read one from a .env file, but a repair must not spend a key
+    that happens to be lying around.
+    """
+    from app.config import settings  # also copies .pulse/config.json into the environment
+    if not os.environ.get("LLM_API_KEY", "").strip():
+        raise HealError("No AI key is set for this project. Run `pulse init` here and enter your own key.")
+    return settings.llm_provider
+
+
+def report(repair: Repair, code_folder: Path) -> int:
+    _say()
+    if repair.status == "succeeded" and repair.crash_reproduced:
+        _say("VERIFIED    The tests failed with this crash before the fix, and all pass with it.")
+    elif repair.status == "succeeded":
+        _say("NOT PROVEN  All tests pass with the fix, but none of them shows this crash.")
+    elif repair.status == "unverified":
+        _say("UNVERIFIED  The fix fits the code, but no test could confirm it.")
+    else:
+        _say(f"NO FIX      {repair.test_output.splitlines()[0] if repair.test_output else repair.explanation}")
+        return 1
+    _say(f"What        {repair.explanation}")
+    _say()
+    _say(repair.patch.strip())
+    _say()
+    if repair.branch:
+        _say(f"Branch      {repair.branch}  (on this computer only; nothing was pushed or merged)")
+        _say(f"Look at it  git -C \"{code_folder}\" show {repair.branch}")
+    return 0
+
+
+def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(prog="pulse heal", description="Write and test a fix for a crash that Guard saved")
+    parser.add_argument("incident", nargs="?", help="incident id (default: the newest one that needs a code fix)")
+    parser.add_argument("--code", help="the app's git repository (default: this folder)")
+    args = parser.parse_args()
+
+    project = Path(os.environ.get("PULSE_PROJECT_ROOT") or Path.cwd())
+    code_folder = (project / args.code).resolve() if args.code else project
+    try:
+        incident = choose(project, args.incident)
+        _say(f"Incident    {incident.id}  ({incident.app})")
+        _say(f"Problem     {incident.title}")
+        _say(f"AI          {require_own_key()}, with your key")
+        return report(asyncio.run(heal(project, code_folder, incident, _say)), code_folder)
+    except HealError as e:
+        _say(f"Can't repair this: {e}")
+        return 2
+    except KeyboardInterrupt:
+        _say("Stopped.")
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
