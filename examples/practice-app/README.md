@@ -30,4 +30,17 @@ pulse heal --code .pulse/practice-app
 
 It writes a fix with your own AI key (`pulse init`), tests it in Docker and puts it on a local branch. For `crash-loop` the app's tests show the crash, so the fix can be verified. For `code-error` they don't, so Pulse first writes a test that fails like the live app, proves the fix with it and puts both on the branch.
 
+## With GitHub
+
+Guard can also report a crash as an issue, and GitHub then writes and tests the fix by itself:
+
+1. Create an empty **private** repository. Guard refuses public ones, because crash logs would be readable by everyone.
+2. In that repository, add the secret `PULSE_AI_KEY` with your own AI key (Settings, Secrets and variables, Actions). For another provider than Anthropic, also add the variable `PULSE_AI_PROVIDER`.
+3. In Settings, Actions, General, allow GitHub Actions to create pull requests. Without it, Pulse gives you a link to open the pull request yourself.
+4. `python practice.py connect <owner/name>` puts the app and the workflow `pulse-heal.yml` in it.
+5. Create a fine-grained token for only that repository with read and write access to Issues, and set it as `GITHUB_TOKEN` in the terminal that runs Guard.
+6. `pulse guard practice-app --github <owner/name>`, then release a broken version.
+
+For your own app, copy `pulse-heal.yml` to `.github/workflows/`, and build its image with the label `org.opencontainers.image.revision` set to the commit.
+
 The app listens on http://127.0.0.1:4100, on this computer only. `faults/` holds the one file that each broken release changes.
