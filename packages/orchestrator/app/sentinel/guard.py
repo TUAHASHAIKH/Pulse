@@ -127,7 +127,12 @@ class Guard:
             app.instance = snapshot.instance
             app.events_until = None
             app.quiet_since = None
-            self.say(app.name, f"watching release {snapshot.release.image or snapshot.release.image_id[:19]}")
+            known = {
+                "good": "already recorded as good",
+                "blamed": "it broke before, so Guard will never go back to it",
+                "": f"new to Guard: good after {HEALTHY_FOR // 60} minutes without problems",
+            }[self.store.standing(app.name, snapshot.release)]
+            self.say(app.name, f"watching release {snapshot.release.image or snapshot.release.image_id[:19]} ({known})")
 
         since = app.events_until if app.events_until is not None else now - CRASH_WINDOW
         exits = self.connector.exits(snapshot.instance, since, now)

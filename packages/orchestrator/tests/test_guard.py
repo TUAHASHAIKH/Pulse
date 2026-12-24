@@ -562,3 +562,18 @@ def test_guard_finishes_an_action_before_it_stops(acting):
     assert guard.apps["shop"].action
     guard.finish()
     assert saved(folder)[0]["actions"][0]["worked"]
+
+
+def test_guard_says_what_it_already_knows_about_a_release(tmp_path):
+    def start():
+        platform, said = FakePlatform(), []
+        guard = Guard(platform, Store(tmp_path), [], say=said.append)
+        guard.check_all()
+        return platform, guard, said
+
+    platform, guard, said = start()
+    assert "new to Guard" in said[0]
+    run(platform, guard, 150)
+    assert "already recorded as good" in start()[2][0]  # after a restart of Guard
+    guard.store.blame("shop", platform.state.release)
+    assert "broke before" in start()[2][0]

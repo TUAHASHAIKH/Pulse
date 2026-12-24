@@ -88,6 +88,13 @@ class Store:
         _write(self._releases, data)
         return True
 
+    def standing(self, app: str, release: Release) -> str:
+        """What Guard already knows about a release: "good", "blamed" or ""."""
+        known = self._app(self._load(), app)
+        if release.image_id in known["blamed"]:
+            return "blamed"
+        return "good" if any(r["image_id"] == release.image_id for r in known["good"]) else ""
+
     def blame(self, app: str, release: Release) -> None:
         """The release broke soon after it went live: never roll back to it."""
         data = self._load()
