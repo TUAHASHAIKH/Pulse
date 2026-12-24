@@ -48,6 +48,13 @@ def describe(decision: Decision) -> str:
     return {Action.RESTART: "restart the app", Action.WAIT: "watch it", Action.REPORT: "alert a person"}.get(decision.action, decision.action.value)
 
 
+class News(Protocol):
+    """Who else hears about incidents."""
+
+    def send(self, incident: Incident) -> None: ...
+    def finish(self) -> None: ...
+
+
 class _Watched:
     def __init__(self, name: str) -> None:
         self.name = name
@@ -65,13 +72,14 @@ class _Watched:
 
 class Guard:
     def __init__(self, connector: Connector, store: Store, apps: list[str], say: Callable[[str], None] = print, actions: Optional[Actions] = None,
-                 executor: Optional[Executor] = None) -> None:
+                 executor: Optional[Executor] = None, news: Optional[News] = None) -> None:
         self.connector = connector
         self.store = store
         self.names = apps
         self.apps: dict[str, _Watched] = {}
         self._say = say
         self.actions = actions  # None: watch only
+        self.news = news
         # stopping an app can take a while; the others are still watched meanwhile
         self._executor = executor or ThreadPoolExecutor(max_workers=4)
 
@@ -108,6 +116,12 @@ class Guard:
             if app.action:
                 self.say(app.name, "finishing the action that has begun")
                 self._collect(app)
+        if self.news:
+            self.news.finish()
+
+    def _tell(self, incident: Incident) -> None:
+        if self.news:
+            self.news.send(incident)
 
     def check(self, app: _Watched) -> None:
         if app.action:
@@ -192,6 +206,7 @@ class Guard:
             self.say(app.name, f"  in {problem.error.file}:{problem.error.line}")
         self.say(app.name, f"  noticed after {max(0, now - problem.since):.0f} s, saved as {path.name}")
         self._respond(app, decision, snapshot)
+        self._tell(app.incident)
 
     def _note(self, app: _Watched, at: float, text: str) -> None:
         app.incident.timeline.append(TimelineEntry(at=at, text=text))
@@ -258,6 +273,7 @@ class Guard:
     def _ask_for_help(self, app: _Watched, at: float, why: str) -> None:
         app.incident.status = "needs_person"
         self._note(app, at, f"NEEDS A PERSON  {why}")
+        self._tell(app.incident)
 
     def _on_quiet(self, app: _Watched, now: float, snapshot: Snapshot) -> None:
         if not snapshot.running or snapshot.health == "starting":
@@ -279,4 +295,5 @@ class Guard:
         incident.timeline.append(TimelineEntry(at=now, text=why))
         self.store.save(incident)
         self.say(app.name, f"RECOVERED  {why} ({incident.id})")
+        self._tell(incident)
         app.incident = app.last_kind = None
