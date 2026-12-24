@@ -74,6 +74,19 @@ def scrub(text: str, known: Iterable[str] = ()) -> str:
     return MARKED.sub(MARK, redact_secrets(text)[0])
 
 
+_LOG_VALUE = re.compile(rf"(?i)({_NAME}[\"']?\s*[:=]\s*[\"']?)([^\s\"',;&}}]{{4,}})")
+_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w.+/=~-]{8,}")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def scrub_log(text: str) -> str:
+    """A live app's log, as it would be saved: also without inline values and emails."""
+    text = scrub(text)
+    text = _BEARER.sub(lambda m: f"{m.group(1)} {MARK}", text)
+    text = _LOG_VALUE.sub(lambda m: m.group(1) + (m.group(2) if m.group(2).startswith("<") else MARK), text)
+    return _EMAIL.sub("<EMAIL>", text)
+
+
 def scrub_evidence(category: str, evidence: str) -> str:
     """One finding's quoted code, as it would be saved."""
     known = _known_values([{"category": category, "evidence": evidence}], [])

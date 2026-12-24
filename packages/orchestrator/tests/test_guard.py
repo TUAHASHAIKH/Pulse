@@ -1,0 +1,340 @@
+"""Pulse Guard, on made-up data: no Docker needed."""
+
+import json
+
+import pytest
+
+from app.sentinel import guard as guard_module
+from app.sentinel.detector import AppHistory
+from app.sentinel.docker_connector import DockerConnector, PlatformUnavailable, failing_since, parse_time, read_exits, read_log
+from app.sentinel.guard import Guard
+from app.sentinel.log_errors import find_errors, is_missing_setting
+from app.sentinel.models import Action, Exit, Kind, LogError, Problem, Release, Snapshot
+from app.sentinel.rules import decide
+from app.sentinel.store import Store
+from app.validation.secret_scrub import scrub_log
+
+MB = 1024 * 1024
+T0 = 1_800_000_000.0
+
+NODE_CRASH = """/app/todos.js:27
+for (const title of defaults.tasks.titles) add({ title });
+                                   ^
+
+TypeError: Cannot read properties of undefined (reading 'titles')
+    at Object.<anonymous> (/app/todos.js:27:36)
+    at Module._compile (node:internal/modules/cjs/loader:1554:14)
+
+Node.js v20.19.0"""
+
+PYTHON_CRASH = """ERROR:app:request failed
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.11/site-packages/flask/app.py", line 880, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/srv/shop/cart.py", line 42, in total
+    return sum(i["price"] for i in items)
+  File "/usr/local/lib/python3.11/site-packages/x.py", line 1, in y
+    raise KeyError
+KeyError: 'price'"""
+
+
+def lines(text, at=T0):
+    return [(at, line) for line in text.splitlines()]
+
+
+def snap(instance="c1", image="img-bad", created=T0, **kw):
+    return Snapshot(app="shop", instance=instance, release=Release(image_id=image, image=image, created_at=created), **kw)
+
+
+def error(at, message="boom 1", file="/app/a.js", line=3):
+    return LogError(at=at, type="TypeError", message=message, file=file, line=line)
+
+
+# ─── Reading logs ───
+
+
+def test_node_error_points_at_the_apps_own_code():
+    [e] = find_errors(lines(NODE_CRASH))
+    assert (e.type, e.file, e.line) == ("TypeError", "/app/todos.js", 27)
+
+
+def test_node_error_without_a_function_name():
+    [e] = find_errors(lines("Error: x\n    at node_modules/a.js\n    at /app/node_modules/b/i.js:1:2\n    at async /app/s.js:9:1"))
+    assert e.message == "x"
+
+
+def test_python_error_skips_library_frames_and_counts_once():
+    [e] = find_errors(lines(PYTHON_CRASH))
+    assert (e.type, e.message, e.file, e.line) == ("KeyError", "'price'", "/srv/shop/cart.py", 42)
+
+
+def test_ordinary_lines_are_not_errors():
+    text = "INFO retrying after TimeoutError: slow\nGET /errors 200\n0 errors found\nWARN Error: ignored"
+    assert find_errors(lines(text)) == []
+
+
+def test_ids_do_not_make_an_error_look_new():
+    assert error(T0, "task 12 gone").signature == error(T0, "task 99 gone").signature
+    assert error(T0, line=3).signature != error(T0, line=4).signature
+
+
+@pytest.mark.parametrize("message,missing", [
+    ("Missing required environment variable: REMINDER_URL", True),
+    ("DATABASE_URL environment variable is not set", True),
+    ("Cannot read properties of undefined (reading 'titles')", False),
+    ("title is required", False),
+])
+def test_missing_settings(message, missing):
+    assert is_missing_setting(LogError(at=T0, message=message)) is missing
+
+
+def test_python_missing_variable():
+    assert is_missing_setting(LogError(at=T0, type="KeyError", message="'DATABASE_URL'"))
+    assert not is_missing_setting(LogError(at=T0, type="KeyError", message="'price'"))
+
+
+# ─── Reading Docker ───
+
+
+def event(action, at=T0, code=None):
+    return {"Action": action, "timeNano": int(at * 1e9), "Actor": {"Attributes": {"exitCode": str(code)} if code is not None else {}}}
+
+
+def test_a_requested_stop_is_not_a_crash():
+    assert read_exits([event("kill"), event("die", code=143)]) == []
+
+
+def test_a_crash_after_a_requested_restart_counts():
+    exits = read_exits([event("kill"), event("die", code=0), event("start"), event("die", code=1)])
+    assert [e.code for e in exits] == [1]
+
+
+def test_out_of_memory():
+    assert read_exits([event("oom"), event("die", code=1)])[0].out_of_memory
+    assert read_exits([event("die", code=137)])[0].out_of_memory
+
+
+def test_docker_times():
+    assert parse_time("2026-12-25T10:00:00.123456789Z") == pytest.approx(parse_time("2026-12-25T10:00:00Z") + 0.123456789)
+    assert read_log(b"2026-12-25T10:00:00.5Z hello there\nnot a log line\n")[0][1] == "hello there"
+
+
+def test_when_the_health_check_began_to_fail():
+    def check(second, code):
+        return {"Start": f"2026-12-25T10:00:{second:02}.5+05:00", "ExitCode": code}
+    since = failing_since({"Log": [check(1, 0), check(6, 1), check(11, 1)]})
+    assert since == pytest.approx(parse_time("2026-12-25T05:00:06.5Z"))
+    assert failing_since({"Log": [check(1, 1), check(6, 0)]}) is None and failing_since({}) is None
+
+
+def test_docker_not_running():
+    class Dead:
+        def info(self):
+            raise ConnectionError("no docker")
+    with pytest.raises(PlatformUnavailable):
+        DockerConnector(Dead()).connect()
+
+
+# ─── Noticing problems ───
+
+
+def test_three_crashes_are_a_loop_and_two_are_not():
+    crashes = [Exit(at=T0 + i, code=1) for i in range(3)]
+    assert AppHistory().observe(T0 + 3, snap(), crashes[:2], []) is None
+    problem = AppHistory().observe(T0 + 3, snap(running=False), crashes, [error(T0 + 2)])
+    assert problem.kind == Kind.CRASH_LOOP and problem.error.file == "/app/a.js"
+
+
+def test_an_old_crash_loop_is_over():
+    history = AppHistory()
+    history.observe(T0, snap(), [Exit(at=T0 + i) for i in range(3)], [])
+    assert history.observe(T0 + 120, snap(), [], []) is None
+
+
+def test_missing_setting_beats_crash_loop():
+    e = LogError(at=T0, message="Missing required environment variable: X_URL")
+    assert AppHistory().observe(T0 + 3, snap(running=False), [Exit(at=T0 + i) for i in range(3)], [e]).kind == Kind.BAD_CONFIG
+
+
+def test_stopped_for_good():
+    history = AppHistory()
+    assert history.observe(T0 + 1, snap(running=False), [Exit(at=T0, code=2)], []) is None  # may still restart
+    assert history.observe(T0 + 6, snap(running=False), [], []).kind == Kind.STOPPED
+
+
+def test_same_error_five_times_in_a_minute():
+    assert AppHistory().observe(T0 + 5, snap(), [], [error(T0 + i, f"task {i}") for i in range(4)]) is None
+    assert AppHistory().observe(T0 + 5, snap(), [], [error(T0 + i, f"task {i}") for i in range(5)]).kind == Kind.REPEATED_ERROR
+    assert AppHistory().observe(T0 + 5, snap(), [], [error(T0, line=i) for i in range(5)]) is None  # five different ones
+
+
+def feed_memory(values, limit=128 * MB, step=3):
+    history, found = AppHistory(), None
+    for i, value in enumerate(values):
+        found = history.observe(T0 + i * step, snap(memory=int(value * MB), memory_limit=limit), [], []) or found
+    return found
+
+
+def test_memory_that_only_climbs_is_a_leak():
+    assert feed_memory([20 + 3 * i for i in range(25)]).kind == Kind.MEMORY_LEAK
+
+
+@pytest.mark.parametrize("values", [
+    [40 + 40 * (i % 5) / 5 for i in range(40)],      # up and down
+    [20 + min(i, 8) * 6 for i in range(40)],         # warms up, then stays level
+    [20 + i * 0.3 for i in range(40)],               # climbs, but far from the limit
+])
+def test_normal_memory_use_is_not_a_leak(values):
+    assert feed_memory(values) is None
+
+
+def test_without_a_limit_only_a_large_rise_counts():
+    assert feed_memory([20 + 3 * i for i in range(25)], limit=0) is None
+    assert feed_memory([100 + 20 * i for i in range(25)], limit=0).kind == Kind.MEMORY_LEAK
+
+
+def test_unhealthy_and_new_deployment_forgets_the_past():
+    history = AppHistory()
+    assert history.observe(T0, snap(health="unhealthy"), [], []).kind == Kind.UNHEALTHY
+    history.observe(T0 + 3, snap(), [Exit(at=T0 + i) for i in range(3)], [])
+    assert history.observe(T0 + 6, snap(instance="c2"), [], []) is None
+
+
+# ─── Choosing an action ───
+
+GOOD = Release(image_id="img-good", image="shop:1", created_at=T0 - 9999)
+
+
+@pytest.mark.parametrize("kind,with_error,age,good,action,code_fix", [
+    (Kind.CRASH_LOOP, True, 10, GOOD, Action.ROLL_BACK, True),
+    (Kind.CRASH_LOOP, True, 10, None, Action.REPORT, True),
+    (Kind.CRASH_LOOP, True, 3600, GOOD, Action.REPORT, True),
+    (Kind.REPEATED_ERROR, True, 60, GOOD, Action.ROLL_BACK, True),
+    (Kind.REPEATED_ERROR, True, 3600, GOOD, Action.REPORT, True),
+    (Kind.BAD_CONFIG, True, 3600, GOOD, Action.ROLL_BACK, False),
+    (Kind.OUT_OF_MEMORY, False, 10, GOOD, Action.RESTART, False),
+    (Kind.MEMORY_LEAK, False, 10, GOOD, Action.RESTART, True),
+    (Kind.UNHEALTHY, False, 10, GOOD, Action.RESTART, False),
+    (Kind.STOPPED, False, 3600, GOOD, Action.REPORT, False),
+])
+def test_rules(kind, with_error, age, good, action, code_fix):
+    problem = Problem(kind=kind, title="x", since=T0, error=error(T0) if with_error else None)
+    decision = decide(problem, Release(image_id="img-bad", created_at=T0 - age), good)
+    assert (decision.action, decision.needs_code_fix) == (action, code_fix)
+    assert (decision.target is not None) == (action == Action.ROLL_BACK)
+
+
+# ─── The whole loop ───
+
+
+class FakePlatform:
+    name = "docker"
+
+    def __init__(self):
+        self.time = T0
+        self.state = snap(image="img-good", created=T0 - 60)
+        self.crashes, self.log = [], []
+
+    def connect(self): pass
+    def now(self): return self.time
+    def labelled_apps(self): return ["shop"]
+    def snapshot(self, app): return self.state
+    def exits(self, instance, since, until): return [e for e in self.crashes if since < e.at <= until]
+    def logs(self, instance, since): return [l for l in self.log if l[0] >= since]
+
+
+@pytest.fixture
+def watched(tmp_path):
+    platform, said = FakePlatform(), []
+    return platform, Guard(platform, Store(tmp_path), [], say=said.append), said, tmp_path / ".pulse" / "incidents"
+
+
+def run(platform, guard, seconds):
+    for _ in range(seconds // 3):
+        platform.time += 3
+        guard.check_all()
+
+
+def saved(folder):
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
+
+
+def test_from_good_release_to_crash_to_recovery(watched):
+    platform, guard, said, folder = watched
+    run(platform, guard, 150)
+    assert saved(folder) == [] and any("as good" in s for s in said)
+
+    now = platform.time
+    platform.state = snap(instance="c2", image="img-bad", created=now, running=False)
+    platform.crashes = [Exit(at=now + i, code=1) for i in (1, 2, 3)]
+    platform.log = lines(NODE_CRASH + "\npassword=hunter2hunter2 for ali@example.com", at=now + 3)
+    run(platform, guard, 30)
+    [incident] = saved(folder)  # one incident, however often it is seen
+    assert incident["kind"] == "crash_loop" and incident["watch_only"]
+    assert incident["decision"]["action"] == "roll_back"
+    assert incident["decision"]["target"]["image_id"] == "img-good"
+    assert "hunter2" not in json.dumps(incident) and "ali@" not in json.dumps(incident)
+    assert incident["detected_at"] - incident["started_at"] <= 30
+
+    platform.state = snap(instance="c3", image="img-good", created=platform.time)
+    platform.crashes, platform.log = [], []  # a new container has its own events and log
+    run(platform, guard, 150)
+    [incident] = saved(folder)
+    assert incident["status"] == "recovered"
+
+
+def test_crashing_release_is_never_recorded_as_good(watched):
+    platform, guard, said, folder = watched
+    platform.state = snap(health="unhealthy")
+    run(platform, guard, 300)
+    assert not any("as good" in s for s in said) and len(saved(folder)) == 1
+
+
+def test_a_release_that_breaks_later_loses_its_good_mark(watched):
+    platform, guard, said, _ = watched
+    run(platform, guard, 150)
+    bad = snap(instance="c2", image="img-late", created=platform.time)
+    platform.state = bad
+    run(platform, guard, 150)
+    assert guard.store.last_good("shop", GOOD).image_id == "img-late"  # it looked fine for two minutes
+    platform.state = bad.model_copy(update={"health": "unhealthy"})
+    run(platform, guard, 6)
+    assert guard.store.last_good("shop", Release(image_id="next")).image_id == "img-good"
+    platform.state = bad
+    run(platform, guard, 300)  # quiet again, but it stays off the list
+    assert guard.store.last_good("shop", Release(image_id="next")).image_id == "img-good"
+
+
+def test_an_app_that_is_not_there(watched):
+    platform, guard, said, folder = watched
+    platform.state = None
+    run(platform, guard, 30)
+    assert len(said) == 1 and saved(folder) == []
+
+
+def test_reconnects_with_growing_pauses(watched):
+    platform, guard, _, _ = watched
+    waits = []
+
+    def fail():
+        raise PlatformUnavailable("down")
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 8:
+            raise KeyboardInterrupt
+
+    platform.connect = fail
+    with pytest.raises(KeyboardInterrupt):
+        guard.run(3, sleep=sleep)
+    assert waits == [1, 2, 4, 8, 16, 32, 60, 60]
+
+
+def test_guard_cannot_change_the_app():
+    names = {n for n in dir(DockerConnector) if not n.startswith("_")}
+    assert names == {"name", "connect", "now", "labelled_apps", "snapshot", "exits", "logs"}
+
+
+def test_log_scrubbing_keeps_ordinary_text():
+    assert scrub_log("Unexpected token < in JSON at position 0") == "Unexpected token < in JSON at position 0"
+    assert "abc12345" not in scrub_log("login with token=abc12345")
