@@ -113,6 +113,7 @@ program
   .description("Watch live apps in Docker and report problems")
   .argument("[apps...]", "Container names (default: containers labelled pulse.guard=true)")
   .option("--act", "Really restart or roll back these apps (default: only report)")
+  .option("--github <owner/name>", "Also open an issue in this private repository")
   .option("--interval <seconds>", "Seconds between checks", "3")
   .action(async (apps: string[], opts) => {
     await guardCommand(apps, opts);
@@ -125,6 +126,8 @@ program
   .description("Write and test a code fix for a crash that Guard saved")
   .argument("[incident]", "Incident id (default: the newest one that needs a code fix)")
   .option("--code <folder>", "The app's git repository (default: this folder)")
+  .option("--issue <number>", "Repair the crash in this GitHub issue and open a pull request")
+  .option("--github <owner/name>", "The private repository with that issue")
   .action(async (incident: string | undefined, opts) => {
     await healCommand(incident, opts);
   });
