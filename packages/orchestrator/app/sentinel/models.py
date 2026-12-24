@@ -116,3 +116,8 @@ class Incident(BaseModel):
     actions: list[ActionTaken] = Field(default_factory=list)
     rolled_back_to: Optional[Release] = None
     timeline: list[TimelineEntry] = Field(default_factory=list)
+
+    @property
+    def fixable(self) -> bool:
+        """There is a line of code to repair."""
+        return bool(self.error and self.error.file and self.decision.needs_code_fix)

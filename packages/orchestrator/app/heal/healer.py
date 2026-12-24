@@ -59,7 +59,7 @@ def _incidents(project: Path) -> dict[str, Incident]:
 
 def why_not(incident: Incident) -> str:
     """Why there is no code to repair, or "" when there is."""
-    if incident.error and incident.error.file and incident.decision.needs_code_fix:
+    if incident.fixable:
         return ""
     if incident.kind == "bad_config":
         return "A setting is missing. That needs the setting, not a code fix."
