@@ -14,6 +14,8 @@ class Release(BaseModel):
     image: str = ""
     commit: Optional[str] = None  # from the image label org.opencontainers.image.revision
     created_at: float = 0
+    restored: bool = False         # Guard put it back, so it is not a new release
+    database_change: bool = False  # older code may not fit the changed database
 
 
 class Snapshot(BaseModel):

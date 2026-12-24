@@ -17,6 +17,9 @@ from app.sentinel.models import Exit, Release, Snapshot
 
 WATCH_LABEL = "pulse.guard"
 COMMIT_LABEL = "org.opencontainers.image.revision"
+RESTORED_LABEL = "pulse.guard.restored"            # on containers Guard rolled back
+DATABASE_LABEL = "pulse.database-change"           # set by the owner: this release changed the database
+SET_ASIDE = "-pulse-replaced-"                     # in the name of a container Guard replaced
 LOG_LINES = 2000
 _TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$")
 KILLED = 137  # exit code when the system kills a process
@@ -112,7 +115,7 @@ class DockerConnector:
 
     def labelled_apps(self) -> list[str]:
         found = self._ask(self._client.containers.list, all=True, filters={"label": f"{WATCH_LABEL}=true"})
-        return sorted(c.name for c in found or [])
+        return sorted(c.name for c in found or [] if SET_ASIDE not in c.name)
 
     def snapshot(self, app: str) -> Optional[Snapshot]:
         """None when there is no such app, for example in the middle of a deployment."""
@@ -120,6 +123,7 @@ class DockerConnector:
         if info is None:
             return None
         state, config = info["State"], info["Config"]
+        labels = config.get("Labels") or {}
         running = state["Running"] and not state.get("Restarting")
         limit = info["HostConfig"].get("Memory") or 0
         return Snapshot(
@@ -128,7 +132,9 @@ class DockerConnector:
             release=Release(
                 image_id=info["Image"],
                 image=config.get("Image", ""),
-                commit=(config.get("Labels") or {}).get(COMMIT_LABEL),
+                commit=labels.get(COMMIT_LABEL),
+                restored=labels.get(RESTORED_LABEL) == "true",
+                database_change=labels.get(DATABASE_LABEL) == "true",
                 created_at=parse_time(info["Created"]),
             ),
             running=running,
