@@ -8,8 +8,10 @@ import os
 import sys
 from pathlib import Path
 
+from app.heal.from_issue import heal_issue
 from app.heal.git_code import HealError
 from app.heal.healer import Repair, choose, heal
+from app.integrations.github_issues import GitHub, GitHubError, own_token
 
 
 def _say(text: str = "") -> None:
@@ -32,7 +34,7 @@ def require_own_key() -> str:
     return settings.llm_provider
 
 
-def report(repair: Repair, code_folder: Path) -> int:
+def report(repair: Repair, code_folder: Path, stays_here: bool = True) -> int:
     _say()
     if repair.status == "succeeded" and repair.crash_test:
         _say("VERIFIED    Pulse's new test failed with this crash before the fix and passes with it. No other test broke.")
@@ -53,7 +55,7 @@ def report(repair: Repair, code_folder: Path) -> int:
         _say(f"New test    {repair.crash_test}")
         _say(repair.crash_test_code.strip())
         _say()
-    if repair.branch:
+    if repair.branch and stays_here:
         _say(f"Branch      {repair.branch}  (on this computer only; nothing was pushed or merged)")
         _say(f"Look at it  git -C \"{code_folder}\" show {repair.branch}")
     return 0
@@ -65,17 +67,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="pulse heal", description="Write and test a fix for a crash that Guard saved")
     parser.add_argument("incident", nargs="?", help="incident id (default: the newest one that needs a code fix)")
     parser.add_argument("--code", help="the app's git repository (default: this folder)")
+    parser.add_argument("--issue", type=int, help="repair the crash in this GitHub issue, and open a pull request")
+    parser.add_argument("--github", metavar="OWNER/NAME", help="the private repository with that issue")
     args = parser.parse_args()
+    if bool(args.issue) != bool(args.github) or (args.issue and args.incident):
+        parser.error("--issue and --github go together, without an incident id")
 
     project = Path(os.environ.get("PULSE_PROJECT_ROOT") or Path.cwd())
     code_folder = (project / args.code).resolve() if args.code else project
     try:
+        if args.issue:
+            github = GitHub(args.github, own_token())
+            return asyncio.run(heal_issue(
+                github, args.issue, project, code_folder, _say, lambda r: report(r, code_folder, stays_here=False), require_own_key,
+            ))
         incident = choose(project, args.incident)
         _say(f"Incident    {incident.id}  ({incident.app})")
         _say(f"Problem     {incident.title}")
         _say(f"AI          {require_own_key()}, with your key")
         return report(asyncio.run(heal(project, code_folder, incident, _say)), code_folder)
-    except HealError as e:
+    except (HealError, GitHubError) as e:
         _say(f"Can't repair this: {e}")
         return 2
     except KeyboardInterrupt:
