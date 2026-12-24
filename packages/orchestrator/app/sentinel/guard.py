@@ -8,10 +8,9 @@ from datetime import datetime
 from typing import Callable, Optional, Protocol
 
 from app.sentinel.detector import CRASH_WINDOW, ERROR_WINDOW, AppHistory
-from app.sentinel.docker_actions import ActionFailed
 from app.sentinel.docker_connector import PlatformUnavailable
 from app.sentinel.log_errors import LogLine, find_errors
-from app.sentinel.models import Action, ActionTaken, Decision, Exit, Incident, Problem, Release, Snapshot, TimelineEntry
+from app.sentinel.models import Action, ActionFailed, ActionTaken, Decision, Exit, Incident, Problem, Release, Snapshot, TimelineEntry
 from app.sentinel.rules import after_failure, decide, is_recent
 from app.sentinel.store import Store
 from app.validation.secret_scrub import scrub_log

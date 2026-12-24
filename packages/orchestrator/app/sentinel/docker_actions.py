@@ -13,13 +13,9 @@ from datetime import datetime
 from typing import Any, Optional
 
 from app.sentinel.docker_connector import RESTORED_LABEL, SET_ASIDE
-from app.sentinel.models import Release
+from app.sentinel.models import ActionFailed, Release
 
 STOP_SECONDS = 10  # time an app gets to finish its work before it is stopped
-
-
-class ActionFailed(Exception):
-    """The action could not be carried out. The message says what state the app is in."""
 
 
 def _without_image_defaults(config: dict, image: dict) -> dict:

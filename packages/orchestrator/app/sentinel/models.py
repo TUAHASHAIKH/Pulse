@@ -81,6 +81,10 @@ class Decision(BaseModel):
     needs_code_fix: bool = False
 
 
+class ActionFailed(Exception):
+    """The action could not be carried out. The message says what state the app is in."""
+
+
 class ActionTaken(BaseModel):
     at: float
     action: Action

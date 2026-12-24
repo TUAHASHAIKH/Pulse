@@ -1,16 +1,17 @@
 """Pulse Guard, on made-up data: no Docker needed."""
 
 import json
+import subprocess
+import sys
 
 import pytest
 
 from app.sentinel import guard as guard_module
 from app.sentinel.detector import AppHistory
-from app.sentinel.docker_actions import ActionFailed
 from app.sentinel.docker_connector import DockerConnector, PlatformUnavailable, failing_since, parse_time, read_exits, read_log
 from app.sentinel.guard import Guard
 from app.sentinel.log_errors import find_errors, is_missing_setting
-from app.sentinel.models import Action, Exit, Kind, LogError, Problem, Release, Snapshot
+from app.sentinel.models import Action, ActionFailed, Exit, Kind, LogError, Problem, Release, Snapshot
 from app.sentinel.rules import after_failure, decide
 from app.sentinel.store import Store
 from app.validation.secret_scrub import scrub_log
@@ -379,6 +380,11 @@ def test_reconnects_with_growing_pauses(watched):
     with pytest.raises(KeyboardInterrupt):
         guard.run(3, sleep=sleep)
     assert waits == [1, 2, 4, 8, 16, 32, 60, 60]
+
+
+def test_watching_never_loads_the_code_that_acts():
+    code = "import sys, app.sentinel.__main__; sys.exit('app.sentinel.docker_actions' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
 def test_guard_cannot_change_the_app():
