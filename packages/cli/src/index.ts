@@ -109,8 +109,9 @@ program
 
 program
   .command("guard")
-  .description("Watch live apps in Docker and report problems (changes nothing)")
+  .description("Watch live apps in Docker and report problems")
   .argument("[apps...]", "Container names (default: containers labelled pulse.guard=true)")
+  .option("--act", "Really restart or roll back these apps (default: only report)")
   .option("--interval <seconds>", "Seconds between checks", "3")
   .action(async (apps: string[], opts) => {
     await guardCommand(apps, opts);
