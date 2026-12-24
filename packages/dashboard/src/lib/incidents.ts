@@ -37,6 +37,8 @@ export interface Incident extends IncidentSummary {
   actions: { at: number; action: string; worked: boolean; seconds: number; detail: string }[];
   rolled_back_to: Release | null;
   timeline: { at: number; text: string }[];
+  /** its GitHub issue, "" without one */
+  issue_url: string;
   /** why there is no code to repair, "" when there is */
   no_fix_reason: string;
   repair: {

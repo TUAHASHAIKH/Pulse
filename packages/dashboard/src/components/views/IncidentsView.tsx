@@ -152,6 +152,14 @@ function IncidentDetail({ incident }: { incident: Incident }) {
 
       <Step title="The code fix" badge={repair ? fixBadge({ status: repair.status, proven: repair.crash_reproduced }) : undefined}>
         {repair ? <Fix repair={repair} /> : <NoFix incident={incident} />}
+        {/^https:\/\//.test(incident.issue_url ?? "") && (
+          <p className={list.note}>
+            {!repair && !incident.no_fix_reason && "GitHub may already be working on a fix. "}
+            <a href={incident.issue_url} target="_blank" rel="noreferrer">
+              Open the GitHub issue
+            </a>
+          </p>
+        )}
       </Step>
     </article>
   );
