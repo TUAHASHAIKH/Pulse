@@ -10,6 +10,7 @@ from typing import Optional
 from app.config import get_project_root
 from app.heal.healer import Repair, _incidents, _repair_file, why_not
 from app.sentinel.models import Incident
+from app.sentinel.store import Store
 
 
 def project_folder() -> Path:
@@ -48,6 +49,7 @@ def load_incident(incident_id: str) -> Optional[dict]:
     return {
         **incident.model_dump(mode="json"),
         **_summary(incident, repair),
+        "issue_url": Store(project).issues().get(incident_id, ""),
         "no_fix_reason": why_not(incident),
         "repair": repair.model_dump() if repair else None,
     }
