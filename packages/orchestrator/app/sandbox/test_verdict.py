@@ -108,8 +108,16 @@ def why_unusable(before: TestRun | None) -> str:
     return ""
 
 
-def judge(before: TestRun | None, after: TestRun, file: str) -> tuple[Verdict, str]:
-    """Compare the runs without and with the fix. Returns (verdict, reason)."""
+def shows(run: TestRun | None, error: str) -> bool:
+    """Whether a test failed with this error message."""
+    return bool(error and run and not run.passed and error in run.output)
+
+
+def judge(before: TestRun | None, after: TestRun, file: str, crash: str = "") -> tuple[Verdict, str]:
+    """
+    Compare the runs without and with the fix. Returns (verdict, reason).
+    `crash` is the error message of the live crash being repaired, if there is one.
+    """
     if after.no_tests:
         return Verdict.UNVERIFIED, "No tests were found in the project."
     if after.passed:
@@ -125,6 +133,9 @@ def judge(before: TestRun | None, after: TestRun, file: str) -> tuple[Verdict, s
         return Verdict.RETRY, f"The patch broke tests that passed before it{broken}"
     if not before.started:
         return Verdict.RETRY, "The tests failed."
+
+    if shows(before, crash) and shows(after, crash):
+        return Verdict.RETRY, f"The tests still fail with the crash that has to be fixed: {crash}"
 
     new = after.failed - before.failed if before.failed else set()
     if new:

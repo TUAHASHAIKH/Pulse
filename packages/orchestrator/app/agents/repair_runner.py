@@ -128,11 +128,13 @@ async def run_repair(
     project_path: str | None = None,
     related: list[tuple[int, Finding]] | None = None,
     baselines: dict | None = None,
+    crash: str = "",
 ) -> RepairResult:
     """
     Repair `finding` (and the `related` findings in the same code, from the
     repair planner) with one patch, tested in a sandbox. Repairs of one review
     pass the same `baselines` dict to share the test run before the fix.
+    `crash` is the message of a live crash: a fix that leaves it in the tests failed.
     """
     start_time = time.time()
     related = related or []
@@ -296,7 +298,7 @@ async def run_repair(
 
             test_result = await docker_runner.run_tests(container_id, plan.command)
             after = read_run(test_result, plan.language)
-            verdict, reason = judge(baseline.run, after, finding.file)
+            verdict, reason = judge(baseline.run, after, finding.file, crash)
 
             if verdict == Verdict.UNVERIFIED:
                 notes = [reason, baseline.setup_problem, _tail(after.output)]

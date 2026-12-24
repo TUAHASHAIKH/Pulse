@@ -73,3 +73,13 @@ def test_repairs_of_one_review_share_the_run_before_the_fix(monkeypatch, tmp_pat
 
     asyncio.run(go())
     assert len(measured) == 1
+
+
+def test_a_live_crash_that_is_still_there_is_not_fixed():
+    from app.sandbox.test_verdict import TestRun, Verdict, judge
+    crash = "Cannot read properties of undefined"
+    before = TestRun(False, failed={"counts"}, output=f"error: {crash}")
+    other = TestRun(False, failed={"counts"}, output="error: something else")
+    assert judge(before, before, "cart.js", crash)[0] == Verdict.RETRY
+    assert judge(before, other, "cart.js", crash)[0] == Verdict.UNVERIFIED
+    assert judge(before, before, "cart.js")[0] == Verdict.UNVERIFIED  # an ordinary review
