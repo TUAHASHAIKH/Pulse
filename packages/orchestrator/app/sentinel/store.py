@@ -3,6 +3,7 @@ What Guard saves, in the project it runs for:
 
     .pulse/incidents/<id>.json    one file per incident
     .pulse/guard/releases.json    releases that stayed healthy (newest last), and ones that broke
+    .pulse/guard/actions.json     when Guard last acted, so the limit survives a restart of Guard
 
 Secrets and email addresses are removed from logs before anything is written.
 """
@@ -42,6 +43,7 @@ class Store:
     def __init__(self, project: Path) -> None:
         self.incidents = project / ".pulse" / "incidents"
         self._releases = project / ".pulse" / "guard" / "releases.json"
+        self._actions = project / ".pulse" / "guard" / "actions.json"
 
     def save(self, incident: Incident) -> Path:
         record = incident.model_dump(mode="json")
@@ -57,6 +59,18 @@ class Store:
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
+
+    def actions_since(self, app: str, since: float) -> int:
+        """How often Guard acted on the app. An unreadable file raises: no limit, no action."""
+        if not self._actions.exists():
+            return 0
+        times = json.loads(self._actions.read_text(encoding="utf-8")).get(app, [])
+        return sum(1 for at in times if at >= since)
+
+    def add_action(self, app: str, at: float) -> None:
+        data = json.loads(self._actions.read_text(encoding="utf-8")) if self._actions.exists() else {}
+        data[app] = [*data.get(app, []), at][-20:]
+        _write(self._actions, data)
 
     def _app(self, data: dict[str, dict], app: str) -> dict:
         return data.setdefault(app, {"good": [], "blamed": []})
