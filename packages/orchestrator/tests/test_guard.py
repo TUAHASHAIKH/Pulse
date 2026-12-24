@@ -135,6 +135,27 @@ def test_docker_not_running():
         DockerConnector(Dead()).connect()
 
 
+@pytest.mark.parametrize("status,unreachable", [(409, False), (404, False), (500, True)])
+def test_a_container_being_replaced_does_not_mean_docker_is_down(status, unreachable):
+    import docker
+    import requests
+    response = requests.Response()
+    response.status_code = status
+
+    class Client:
+        class api:
+            @staticmethod
+            def logs(*args, **kwargs):
+                raise docker.errors.create_api_error_from_http_exception(requests.HTTPError("x", response=response))
+
+    response._content = b'{"message": "x"}'
+    if unreachable:
+        with pytest.raises(PlatformUnavailable):
+            DockerConnector(Client()).logs("c1", T0)
+    else:
+        assert DockerConnector(Client()).logs("c1", T0) == []
+
+
 # ─── Noticing problems ───
 
 

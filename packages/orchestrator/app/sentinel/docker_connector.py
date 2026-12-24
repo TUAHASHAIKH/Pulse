@@ -103,6 +103,10 @@ class DockerConnector:
             return call(*args, **kwargs)
         except docker.errors.NotFound:
             return None
+        except docker.errors.APIError as e:
+            if e.status_code == 409:  # the container is being removed, as in any new deployment
+                return None
+            raise PlatformUnavailable(str(e)) from e
         except Exception as e:
             raise PlatformUnavailable(str(e)) from e
 
