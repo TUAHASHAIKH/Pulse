@@ -39,6 +39,7 @@ class Repair(BaseModel):
     attempts: int = 0
     seconds: float = 0
     branch: Optional[str] = None
+    folder: str = ""              # the app's repository, where the branch is
     created_at: float = 0
 
 
@@ -161,7 +162,7 @@ async def heal(project: Path, code_folder: Path, incident: Incident, say: Callab
             incident=incident.id, app=incident.app, commit=code.commit, release=code.subject, file=file, line=incident.error.line,
             status=result.status.value, crash_reproduced=reproduced, crash_test=test.path if test else None,
             crash_test_code=test.content if test else "", explanation=result.explanation, patch=result.patch,
-            test_output=result.test_output, attempts=result.attempts_taken, seconds=result.duration_seconds, created_at=time.time(),
+            test_output=result.test_output, attempts=result.attempts_taken, seconds=result.duration_seconds, folder=str(code_folder), created_at=time.time(),
         )
         if result.status in (RepairStatus.SUCCEEDED, RepairStatus.UNVERIFIED) and result.patch:
             repair.branch = _branch(code, incident, result, reproduced, test, say)
