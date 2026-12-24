@@ -28,6 +28,6 @@ Each release is also committed to a small git repository of its own, `.pulse/pra
 pulse heal --code .pulse/practice-app
 ```
 
-It writes a fix with your own AI key (`pulse init`), tests it in Docker and puts it on a local branch. For `crash-loop` the app's tests show the crash, so the fix can be verified. For `code-error` they don't, so Pulse says "not proven".
+It writes a fix with your own AI key (`pulse init`), tests it in Docker and puts it on a local branch. For `crash-loop` the app's tests show the crash, so the fix can be verified. For `code-error` they don't, so Pulse first writes a test that fails like the live app, proves the fix with it and puts both on the branch.
 
 The app listens on http://127.0.0.1:4100, on this computer only. `faults/` holds the one file that each broken release changes.
