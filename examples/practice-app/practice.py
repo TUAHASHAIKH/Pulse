@@ -4,6 +4,7 @@ The practice app for Pulse Guard: one good release and five broken ones.
     python practice.py release good
     python practice.py release code-error
     python practice.py traffic
+    python practice.py connect <owner/name>
     python practice.py remove
 
 Run it with the orchestrator's Python (it needs the `docker` package).
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -77,6 +79,9 @@ def commit(release: str) -> str:
         _copy(HERE / "app" if step == "good" else HERE / "faults" / step)
         if step == "good":
             shutil.copy(HERE / "Dockerfile", CODE)
+            workflow = CODE / ".github" / "workflows" / "pulse-heal.yml"
+            workflow.parent.mkdir(parents=True, exist_ok=True)
+            workflow.write_bytes((HERE / "pulse-heal.yml").read_bytes().replace(b"\r\n", b"\n"))
         _git("add", "--all")
         _git("commit", "-q", "--allow-empty", "-m", COMMITS[step])
     _git("checkout", "-q", "-B", "main")
@@ -84,12 +89,28 @@ def commit(release: str) -> str:
     return _git("rev-parse", "HEAD")
 
 
+def connect(repo: str) -> None:
+    """Put every release on GitHub: the good one on main, each broken one on its own branch."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+", repo):
+        raise SystemExit("Give the repository as owner/name.")
+    branches = []
+    for fault in FAULTS:
+        commit(fault)
+        branches.append(f"release/{fault}")
+        _git("branch", "-f", branches[-1])
+    commit("good")
+    if "origin" in _git("remote").split():
+        _git("remote", "remove", "origin")
+    _git("remote", "add", "origin", f"https://github.com/{repo}.git")
+    _git("push", "origin", "main", *branches)
+
+
 def build(client: docker.DockerClient, release: str) -> str:
     tag = f"pulse-practice:{release}"
     labels = {**OURS, "org.opencontainers.image.revision": commit(release)}
     with tempfile.TemporaryDirectory(prefix="pulse-practice-") as tmp:
         code = Path(tmp) / "code"
-        shutil.copytree(CODE, code, ignore=shutil.ignore_patterns(".git"))
+        shutil.copytree(CODE, code, ignore=shutil.ignore_patterns(".git", ".github"))
         client.images.build(path=str(code), tag=tag, rm=True, labels=labels)
     return tag
 
@@ -153,11 +174,16 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("release", help="build and start a release").add_argument("name", choices=["good", *FAULTS])
     commands.add_parser("traffic", help="use the app like a normal user").add_argument("--seconds", type=int, default=30)
+    commands.add_parser("connect", help="put the app in your own empty, private GitHub repository").add_argument("repo")
     commands.add_parser("remove", help="stop and remove the practice app")
     args = parser.parse_args()
 
     if args.command == "traffic":
         print("Replies by status (0 = no answer):", traffic(args.seconds))
+        return
+    if args.command == "connect":
+        connect(args.repo)
+        print(f"The practice app is in {args.repo}: main is the good release, release/... are the broken ones.")
         return
     client = docker.from_env()
     if args.command == "remove":

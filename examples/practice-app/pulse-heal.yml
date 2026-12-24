@@ -1,0 +1,31 @@
+# Goes in .github/workflows/ of your app's private repository.
+# Needs one repository secret: PULSE_AI_KEY, your own AI key.
+name: Pulse heal
+
+on:
+  issues:
+    types: [opened, reopened]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency: pulse-heal-${{ github.event.issue.number }}
+
+jobs:
+  heal:
+    # only for crashes with code to repair, reported by someone with access
+    if: >-
+      contains(github.event.issue.labels.*.name, 'pulse-fix') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the release that crashed may be an older commit
+      - uses: TUAHASHAIKH/Pulse/actions/heal@post-deployment-phase
+        with:
+          api-key: ${{ secrets.PULSE_AI_KEY }}
+          provider: ${{ vars.PULSE_AI_PROVIDER || 'anthropic' }}
