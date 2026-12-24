@@ -102,7 +102,7 @@ def create_branch(code: ReleaseCode, name: str, patch: str, message: str, new_fi
         tree = _git(code.repo, "write-tree", env=env)
     commit = _git(code.repo, "commit-tree", tree, "-p", code.commit, text=message)
     for suffix in ("", *(f"-{n}" for n in range(2, 100))):
-        if not _git(code.repo, "branch", "--list", name + suffix):
+        if not _git(code.repo, "for-each-ref", f"refs/heads/{name}{suffix}", f"refs/remotes/origin/{name}{suffix}"):
             _git(code.repo, "branch", name + suffix, commit)
             return name + suffix
     raise HealError(f"There are too many branches named {name}.")
