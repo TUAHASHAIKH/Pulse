@@ -52,7 +52,7 @@ def validate_patch(
     normalized_target = target_file.replace("\\", "/").lstrip("/")
     for path in modified:
         norm = path.replace("\\", "/").lstrip("/")
-        if norm != normalized_target and not norm.endswith(normalized_target.split("/")[-1]):
+        if norm != normalized_target and not norm.endswith("/" + normalized_target.split("/")[-1]):
             return PatchValidation(
                 False,
                 f"Patch modifies '{path}' but finding is in '{target_file}'",
