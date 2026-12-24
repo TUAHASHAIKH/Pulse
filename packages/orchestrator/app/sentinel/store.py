@@ -3,6 +3,7 @@ What Guard saves, in the project it runs for:
 
     .pulse/incidents/<id>.json    one file per incident
     .pulse/guard/releases.json    releases that stayed healthy (newest last), and ones that broke
+    .pulse/guard/issues.json      the GitHub issue of each incident
     .pulse/guard/actions.json     when Guard last acted, so the limit survives a restart of Guard
 
 Secrets and email addresses are removed from logs before anything is written.
@@ -43,6 +44,7 @@ class Store:
     def __init__(self, project: Path) -> None:
         self.incidents = project / ".pulse" / "incidents"
         self._releases = project / ".pulse" / "guard" / "releases.json"
+        self._issues = project / ".pulse" / "guard" / "issues.json"
         self._actions = project / ".pulse" / "guard" / "actions.json"
 
     def save(self, incident: Incident) -> Path:
@@ -52,6 +54,17 @@ class Store:
         path = self.incidents / f"{incident.id}.json"
         _write(path, record)
         return path
+
+    def issues(self) -> dict[str, str]:
+        """Incident id -> address of its GitHub issue."""
+        try:
+            data = json.loads(self._issues.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def link_issue(self, incident_id: str, url: str) -> None:
+        _write(self._issues, {**self.issues(), incident_id: url})
 
     def _load(self) -> dict[str, dict]:
         try:
