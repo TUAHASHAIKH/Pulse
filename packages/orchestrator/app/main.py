@@ -45,6 +45,7 @@ from app.agents import on_demand_repair
 from app.agents import batch_apply
 from app.integrations import llm_cache
 from app import history_store
+from app.heal import incident_log
 from app.agents import fix_applicator
 from app import settings_store, state_tracker
 from app.utils.logger import setup_logger
@@ -496,6 +497,21 @@ async def get_saved_review(review_id: str):
     if record is None:
         raise HTTPException(status_code=404, detail=f"Review '{review_id}' not found")
     record.pop("diff", None)
+    return record
+
+
+@app.get("/api/incidents", tags=["Incidents"])
+def list_incidents(limit: int = 100):
+    """Problems in live apps that `pulse guard` saved, newest first."""
+    return {"incidents": incident_log.list_incidents(limit)}
+
+
+@app.get("/api/incidents/{incident_id}", tags=["Incidents"])
+def get_incident(incident_id: str):
+    """One incident: what broke, what Guard did, and the fix from `pulse heal`."""
+    record = incident_log.load_incident(incident_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found")
     return record
 
 
