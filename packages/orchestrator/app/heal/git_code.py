@@ -84,9 +84,9 @@ def what_changed(code: ReleaseCode, before: Optional[str]) -> str:
         return ""  # only a hint for the repair agent
 
 
-def create_branch(code: ReleaseCode, name: str, patch: str, message: str) -> str:
+def create_branch(code: ReleaseCode, name: str, patch: str, message: str, new_files: Optional[dict[str, str]] = None) -> str:
     """
-    Commit the patch on top of the crashed release, on a new local branch.
+    Commit the patch, and any new files, on top of the crashed release, on a new local branch.
     Uses a separate index, so the owner's branch, files and staged changes stay as they are.
     """
     with tempfile.TemporaryDirectory(prefix="pulse-index-") as temp:
@@ -96,6 +96,9 @@ def create_branch(code: ReleaseCode, name: str, patch: str, message: str) -> str
             _git(code.repo, "apply", "--cached", "-", text=patch.rstrip("\n") + "\n", env=env)
         except HealError:
             _apply_loosely(code, patch, env)
+        for path, content in (new_files or {}).items():
+            blob = _git(code.repo, "hash-object", "-w", "--stdin", text=content)
+            _git(code.repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
         tree = _git(code.repo, "write-tree", env=env)
     commit = _git(code.repo, "commit-tree", tree, "-p", code.commit, text=message)
     for suffix in ("", *(f"-{n}" for n in range(2, 100))):
