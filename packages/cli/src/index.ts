@@ -29,6 +29,7 @@ import { ciReviewCommand } from "./commands/ci.js";
 import { stopCommand } from "./commands/stop.js";
 import { statusCommand } from "./commands/status.js";
 import { guardCommand } from "./commands/guard.js";
+import { healCommand } from "./commands/heal.js";
 import { hooksCommand } from "./commands/hooks.js";
 import { cacheCommand } from "./commands/cache.js";
 import { getCliVersion } from "./utils/version.js";
@@ -115,6 +116,17 @@ program
   .option("--interval <seconds>", "Seconds between checks", "3")
   .action(async (apps: string[], opts) => {
     await guardCommand(apps, opts);
+  });
+
+// ─── pulse heal ───
+
+program
+  .command("heal")
+  .description("Write and test a code fix for a crash that Guard saved")
+  .argument("[incident]", "Incident id (default: the newest one that needs a code fix)")
+  .option("--code <folder>", "The app's git repository (default: this folder)")
+  .action(async (incident: string | undefined, opts) => {
+    await healCommand(incident, opts);
   });
 
 // ─── pulse hooks ───
