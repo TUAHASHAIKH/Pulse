@@ -1,0 +1,12 @@
+.fileHead {
+  padding: 0 16px 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 12px;
+}
+/* as wide as the longest line, so colours reach the end when scrolled */
+.lines {
+  width: max-content;
+  min-width: 100%;
+}
