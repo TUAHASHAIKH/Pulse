@@ -10,7 +10,7 @@ from app.sentinel.docker_connector import DockerConnector, PlatformUnavailable, 
 from app.sentinel.guard import Guard
 from app.sentinel.log_errors import find_errors, is_missing_setting
 from app.sentinel.models import Action, Exit, Kind, LogError, Problem, Release, Snapshot
-from app.sentinel.rules import decide
+from app.sentinel.rules import after_failure, decide
 from app.sentinel.store import Store
 from app.validation.secret_scrub import scrub_log
 
@@ -243,6 +243,35 @@ def test_rules(kind, with_error, age, good, action, code_fix):
     decision = decide(problem, Release(image_id="img-bad", created_at=T0 - age), good)
     assert (decision.action, decision.needs_code_fix) == (action, code_fix)
     assert (decision.target is not None) == (action == Action.ROLL_BACK)
+
+
+def test_out_of_memory_and_already_back():
+    problem = Problem(kind=Kind.OUT_OF_MEMORY, title="x", since=T0)
+    assert decide(problem, GOOD, None, running=True).action == Action.REPORT
+
+
+@pytest.mark.parametrize("flag", ["restored", "database_change"])
+def test_no_rollback_from_a_restored_release_or_past_a_database_change(flag):
+    release = Release(image_id="img-bad", created_at=T0 - 10, **{flag: True})
+    for kind in (Kind.CRASH_LOOP, Kind.BAD_CONFIG):
+        assert decide(Problem(kind=kind, title="x", since=T0), release, GOOD).action == Action.REPORT
+
+
+@pytest.mark.parametrize("tried,age,action", [
+    (Action.RESTART, 60, Action.ROLL_BACK),
+    (Action.RESTART, 3600, Action.REPORT),
+    (Action.ROLL_BACK, 60, Action.REPORT),
+])
+def test_what_follows_an_action_that_did_not_help(tried, age, action):
+    problem = Problem(kind=Kind.UNHEALTHY, title="x", since=T0)
+    assert after_failure(tried, problem, Release(image_id="b", created_at=T0 - age), GOOD).action == action
+
+
+def test_the_action_count_survives_a_restart_of_guard(tmp_path):
+    Store(tmp_path).add_action("shop", T0)
+    Store(tmp_path).add_action("shop", T0 + 100)
+    assert Store(tmp_path).actions_since("shop", T0 + 50) == 1
+    assert Store(tmp_path).actions_since("other", 0) == 0
 
 
 # ─── The whole loop ───
