@@ -20,4 +20,6 @@ python practice.py traffic
 python practice.py remove
 ```
 
+Watch it with `pulse guard practice-app`. Add `--act` to let Guard restart it or roll it back. Guard goes back only to a release that it has seen run without problems for 2 minutes, so start with `good`.
+
 The app listens on http://127.0.0.1:4100, on this computer only. `faults/` holds the one file that each broken release changes.

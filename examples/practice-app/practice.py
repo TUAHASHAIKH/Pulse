@@ -48,13 +48,13 @@ def build(client: docker.DockerClient, release: str) -> str:
 
 
 def remove(client: docker.DockerClient, name: str = NAME) -> None:
-    try:
-        container = client.containers.get(name)
-    except docker.errors.NotFound:
-        return
-    if container.labels.get("pulse.practice") != "true":
-        raise SystemExit(f"A container named {name} exists but is not the practice app. Nothing was changed.")
-    container.remove(force=True)
+    """Also removes the copies that Guard put aside when it rolled back."""
+    for container in client.containers.list(all=True):
+        if container.name != name and not container.name.startswith(f"{name}-pulse-replaced-"):
+            continue
+        if container.labels.get("pulse.practice") != "true":
+            raise SystemExit(f"A container named {container.name} exists but is not the practice app. It was left alone.")
+        container.remove(force=True)
 
 
 def release(client: docker.DockerClient, which: str, name: str = NAME, port: int = PORT) -> None:
