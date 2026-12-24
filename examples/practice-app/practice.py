@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
+import subprocess
 import tempfile
 import time
 import urllib.error
@@ -23,6 +25,7 @@ from pathlib import Path
 import docker
 
 HERE = Path(__file__).resolve().parent
+CODE = HERE.parents[1] / ".pulse" / "practice-app"  # the app's own git repository, made by this script
 FAULTS = {
     "code-error": "renaming fails when a request has no title (needs traffic)",
     "crash-loop": "crashes every time it starts",
@@ -30,20 +33,64 @@ FAULTS = {
     "memory-leak": "uses more memory every second",
     "frozen": "stops answering after 8 seconds",
 }
+COMMITS = {
+    "good": "To-do list API",
+    "code-error": "Simplify how a task is changed",
+    "crash-loop": "Start with some default tasks",
+    "bad-config": "Read the storage address from a setting",
+    "memory-leak": "Keep a history of recent activity",
+    "frozen": "Clean up old activity in the background",
+}
 NAME = "practice-app"
 OURS = {"pulse.practice": "true"}
 PORT = 4100
 
 
+def _git(*args: str) -> str:
+    # The same author and date every time, so the same code always gets the same commit id
+    fixed = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in
+             {"NAME": "Practice", "EMAIL": "practice@example.invalid", "DATE": "2026-01-01T00:00:00Z"}.items()}
+    options = ("-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}")
+    done = subprocess.run(["git", *options, *args], cwd=CODE, env={**os.environ, **fixed}, capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit(f"git {args[0]} failed in {CODE}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def _copy(source: Path) -> None:
+    for file in source.rglob("*"):
+        if file.is_file():
+            target = CODE / file.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(file.read_bytes().replace(b"\r\n", b"\n"))
+
+
+def commit(release: str) -> str:
+    """Put the release's code in the app's repository, as a team would, and return the commit id."""
+    if not (CODE / ".git").exists():
+        CODE.mkdir(parents=True, exist_ok=True)
+        _git("init", "-q")
+    elif _git("status", "--porcelain"):
+        raise SystemExit(f"There are changes in {CODE} that are not committed. Commit them or delete that folder, then try again.")
+    _git("checkout", "-q", "--orphan", "next")
+    for step in ["good"] if release == "good" else ["good", release]:
+        _copy(HERE / "app" if step == "good" else HERE / "faults" / step)
+        if step == "good":
+            shutil.copy(HERE / "Dockerfile", CODE)
+        _git("add", "--all")
+        _git("commit", "-q", "--allow-empty", "-m", COMMITS[step])
+    _git("checkout", "-q", "-B", "main")
+    _git("branch", "-q", "-D", "next")
+    return _git("rev-parse", "HEAD")
+
+
 def build(client: docker.DockerClient, release: str) -> str:
     tag = f"pulse-practice:{release}"
+    labels = {**OURS, "org.opencontainers.image.revision": commit(release)}
     with tempfile.TemporaryDirectory(prefix="pulse-practice-") as tmp:
         code = Path(tmp) / "code"
-        shutil.copytree(HERE / "app", code)
-        if release != "good":
-            shutil.copytree(HERE / "faults" / release, code, dirs_exist_ok=True)
-        shutil.copy(HERE / "Dockerfile", code)
-        client.images.build(path=str(code), tag=tag, rm=True, labels=OURS)
+        shutil.copytree(CODE, code, ignore=shutil.ignore_patterns(".git"))
+        client.images.build(path=str(code), tag=tag, rm=True, labels=labels)
     return tag
 
 
