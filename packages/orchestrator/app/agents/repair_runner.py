@@ -25,6 +25,13 @@ from app.ws.socket_server import emit_event
 
 logger = setup_logger("pulse.repair")
 
+@dataclass
+class CrashCheck:
+    """A test in the project that fails with the live crash until it is fixed."""
+    path: str
+    command: str  # runs only this test
+
+
 OUTPUT_LIMIT = 3000  # characters of test output the repair agent gets back
 
 
@@ -129,12 +136,14 @@ async def run_repair(
     related: list[tuple[int, Finding]] | None = None,
     baselines: dict | None = None,
     crash: str = "",
+    crash_check: CrashCheck | None = None,
 ) -> RepairResult:
     """
     Repair `finding` (and the `related` findings in the same code, from the
     repair planner) with one patch, tested in a sandbox. Repairs of one review
     pass the same `baselines` dict to share the test run before the fix.
     `crash` is the message of a live crash: a fix that leaves it in the tests failed.
+    `crash_check` is a test for it, which the fix has to make pass.
     """
     start_time = time.time()
     related = related or []
@@ -285,7 +294,7 @@ async def run_repair(
         try:
             baseline = await _baseline(project_path, plan, baselines)
             unusable = why_unusable(baseline.run)
-            if unusable:
+            if unusable and not (crash_check and baseline.run.no_tests):
                 return await unverified(attempt, unusable)
 
             container_id = await docker_runner.create_sandbox(project_path, baseline.image)
@@ -296,16 +305,27 @@ async def run_repair(
                 )
                 continue
 
+            if crash_check:
+                check = read_run(await docker_runner.run_tests(container_id, crash_check.command), plan.language)
+                # a test runner that ignores the file name also runs tests that failed all along
+                old = baseline.run.failed if baseline.run else set()
+                if not check.passed and not (check.failed and check.failed <= old):
+                    reason = f"The app still crashes: the test {crash_check.path} fails with this fix. Change the code, not the test."
+                    previous_errors.append(f"{reason}\n\n{_tail(check.output)[-1700:]}")
+                    logger.warning(f"Repair attempt {attempt} failed: {reason}")
+                    continue
+
             test_result = await docker_runner.run_tests(container_id, plan.command)
             after = read_run(test_result, plan.language)
-            verdict, reason = judge(baseline.run, after, finding.file, crash)
+            verdict, reason = judge(baseline.run, after, finding.file, crash, crash_fixed=crash_check is not None)
 
             if verdict == Verdict.UNVERIFIED:
                 notes = [reason, baseline.setup_problem, _tail(after.output)]
                 return await unverified(attempt, "\n".join(n for n in notes if n))
 
             if verdict == Verdict.VERIFIED:
-                test_output = f"{describe(baseline.run)}\nWith the fix: all tests pass.\n\n{_tail(after.output)}"
+                now = "all tests pass" if after.passed else "the crash is gone and no other test broke"
+                test_output = f"{describe(baseline.run)}\nWith the fix: {now}.\n\n{_tail(after.output)}"
                 duration = time.time() - start_time
                 result = RepairResult(
                     finding_index=finding_index,
