@@ -58,10 +58,21 @@ class TestPlan:
     install_script: str = ""
     files: dict[str, bytes] = field(default_factory=dict)  # absolute path in the container -> content
     left_out: list[str] = field(default_factory=list)      # packages Pulse will not install
+    test_dir: str = "/workspace"        # where the command runs
+    has_test_script: bool = True        # node: package.json says how to run the tests
 
     @property
     def needs_install(self) -> bool:
         return bool(self.install_script)
+
+    def command_for(self, path: str) -> str:
+        """Run one test file. `path` is relative to test_dir."""
+        path = shlex.quote(path)
+        if self.language == "python":
+            return self.command.replace(PYTEST, PYTEST.replace(" 2>&1", f" {path} 2>&1"))
+        if not self.has_test_script:
+            return f"cd {shlex.quote(self.test_dir)} && node --test {path} 2>&1"
+        return self.command.replace(NPM_TEST, NPM_TEST.replace(" 2>&1", f" -- {path} 2>&1"))
 
     @property
     def key(self) -> str:
@@ -189,7 +200,7 @@ def _python_plan(root: Path, file: str) -> TestPlan:
             (left_out if "://" in line or line.startswith("-") else wanted).append(line)
 
     where = shlex.quote(_in_container(root, test_dir))
-    plan = TestPlan("python", f"cd {where} && PYTHONPATH=.:src {PYTEST}", left_out=left_out)
+    plan = TestPlan("python", f"cd {where} && PYTHONPATH=.:src {PYTEST}", left_out=left_out, test_dir=_in_container(root, test_dir))
     if wanted:
         plan.install_dir = "/tmp/pulse-deps"
         plan.install_script = PIP_INSTALL
@@ -211,10 +222,11 @@ def _package_json(folder: Path) -> Optional[dict]:
 def _node_plan(root: Path, file: str) -> TestPlan:
     packages = [(f, p) for f in _folders_up(root, file) if (p := _package_json(f)) is not None]
     if not packages:
-        return TestPlan("node", f"cd /workspace && {NPM_TEST}")
+        return TestPlan("node", f"cd /workspace && {NPM_TEST}", has_test_script=False)
     has_test = [f for f, p in packages if isinstance(p.get("scripts"), dict) and p["scripts"].get("test")]
     test_dir = has_test[0] if has_test else packages[0][0]
-    plan = TestPlan("node", f"cd {shlex.quote(_in_container(root, test_dir))} && {NPM_TEST}")
+    where = _in_container(root, test_dir)
+    plan = TestPlan("node", f"cd {shlex.quote(where)} && {NPM_TEST}", test_dir=where, has_test_script=bool(has_test))
 
     # a workspace installs everything from its top folder
     install = next((f for f, p in packages if p.get("workspaces")), None) or packages[0][0]
