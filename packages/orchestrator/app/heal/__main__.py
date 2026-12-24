@@ -26,6 +26,8 @@ def require_own_key() -> str:
     """
     from app.config import settings  # also copies .pulse/config.json into the environment
     if not os.environ.get("LLM_API_KEY", "").strip():
+        if os.environ.get("GITHUB_ACTIONS"):
+            raise HealError("No AI key. Add your own as the secret PULSE_AI_KEY in this repository's settings, then reopen this issue.")
         raise HealError("No AI key is set for this project. Run `pulse init` here and enter your own key.")
     # The provider and model belong to the key: don't mix it with those of a .env file
     settings.llm_api_key = os.environ["LLM_API_KEY"].strip()
