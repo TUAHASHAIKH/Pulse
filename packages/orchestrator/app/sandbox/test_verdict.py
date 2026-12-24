@@ -90,6 +90,8 @@ def describe(before: TestRun | None) -> str:
     """One line on the run before the fix, shown with the result."""
     if before is None:
         return "The tests could not be run before the fix, so there is nothing to compare with."
+    if before.no_tests:
+        return "Before the fix: the project had no tests."
     if before.passed:
         return "Before the fix: all tests passed."
     if not before.started:
@@ -113,11 +115,17 @@ def shows(run: TestRun | None, error: str) -> bool:
     return bool(error and run and not run.passed and error in run.output)
 
 
-def judge(before: TestRun | None, after: TestRun, file: str, crash: str = "") -> tuple[Verdict, str]:
+def judge(
+    before: TestRun | None, after: TestRun, file: str, crash: str = "", crash_fixed: bool = False,
+) -> tuple[Verdict, str]:
     """
     Compare the runs without and with the fix. Returns (verdict, reason).
     `crash` is the error message of the live crash being repaired, if there is one.
+    `crash_fixed`: a test written for that crash failed before the fix and passes
+    with it. Then the project's other tests only have to be no worse than before.
     """
+    if crash_fixed and before is not None and before.no_tests:
+        return Verdict.VERIFIED, ""
     if after.no_tests:
         return Verdict.UNVERIFIED, "No tests were found in the project."
     if after.passed:
@@ -140,6 +148,8 @@ def judge(before: TestRun | None, after: TestRun, file: str, crash: str = "") ->
     new = after.failed - before.failed if before.failed else set()
     if new:
         return Verdict.RETRY, f"The patch broke tests that passed before it: {_names(new)}"
+    if crash_fixed and before.failed and after.failed:
+        return Verdict.VERIFIED, ""
     # Only old failures are left. If they are about this file, they may be showing
     # the very bug being fixed, so the patch has to make them pass.
     stem = PurePosixPath(file.replace("\\", "/")).stem.lower()

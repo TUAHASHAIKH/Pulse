@@ -83,3 +83,14 @@ def test_a_live_crash_that_is_still_there_is_not_fixed():
     assert judge(before, before, "cart.js", crash)[0] == Verdict.RETRY
     assert judge(before, other, "cart.js", crash)[0] == Verdict.UNVERIFIED
     assert judge(before, before, "cart.js")[0] == Verdict.UNVERIFIED  # an ordinary review
+
+
+def test_a_crash_test_that_passes_now_decides_unless_something_else_broke():
+    from app.sandbox.test_verdict import TestRun, Verdict, judge
+    old, worse = TestRun(False, failed={"app: login"}), TestRun(False, failed={"app: login", "cart"})
+    assert judge(old, old, "app.py", crash_fixed=True)[0] == Verdict.VERIFIED
+    assert judge(old, worse, "app.py", crash_fixed=True)[0] == Verdict.RETRY
+    assert judge(TestRun(True), old, "app.py", crash_fixed=True)[0] == Verdict.RETRY
+    assert judge(TestRun(False, no_tests=True), TestRun(True), "app.py", crash_fixed=True)[0] == Verdict.VERIFIED
+    unreadable = TestRun(False)
+    assert judge(unreadable, unreadable, "app.py", crash_fixed=True)[0] == Verdict.UNVERIFIED
