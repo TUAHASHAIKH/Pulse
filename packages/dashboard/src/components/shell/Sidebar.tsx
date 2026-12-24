@@ -1,19 +1,20 @@
 "use client";
 
 import { useSyncExternalStore, type ReactNode } from "react";
-import { Activity, LayoutGrid, Moon, Settings, ShieldAlert, Sun, Wrench } from "lucide-react";
+import { Activity, LayoutGrid, Moon, Settings, ShieldAlert, Siren, Sun, Wrench } from "lucide-react";
 import { getOrchestratorHost } from "../../lib/config";
 import { useTheme } from "../../lib/theme";
 import ui from "../ui/ui.module.css";
 import styles from "./Sidebar.module.css";
 
-export type ViewId = "overview" | "live" | "findings" | "repairs" | "settings";
+export type ViewId = "overview" | "live" | "findings" | "repairs" | "incidents" | "settings";
 
 const ITEMS: { id: ViewId; label: string; icon: ReactNode }[] = [
   { id: "overview", label: "Overview", icon: <LayoutGrid size={18} aria-hidden /> },
   { id: "live", label: "Live run", icon: <Activity size={18} aria-hidden /> },
   { id: "findings", label: "Findings", icon: <ShieldAlert size={18} aria-hidden /> },
   { id: "repairs", label: "Repairs", icon: <Wrench size={18} aria-hidden /> },
+  { id: "incidents", label: "Incidents", icon: <Siren size={18} aria-hidden /> },
   { id: "settings", label: "Settings", icon: <Settings size={18} aria-hidden /> },
 ];
 

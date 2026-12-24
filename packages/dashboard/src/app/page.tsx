@@ -5,6 +5,7 @@ import { Sidebar, type ViewId } from "../components/shell/Sidebar";
 import { LiveRunView } from "../components/views/LiveRunView";
 import { FindingsView } from "../components/views/FindingsView";
 import { RepairsView } from "../components/views/RepairsView";
+import { IncidentsView } from "../components/views/IncidentsView";
 import { SettingsView } from "../components/views/SettingsView";
 import { OverviewView } from "../components/views/OverviewView";
 import { X } from "lucide-react";
@@ -101,6 +102,7 @@ export default function Dashboard() {
           />
         )}
         {view === "repairs" && <RepairsView key={repairFocus ?? "all"} pulse={pulse} focus={repairFocus} />}
+        {view === "incidents" && <IncidentsView />}
         {view === "settings" && <SettingsView isConnected={pulse.isConnected} />}
       </main>
     </div>
