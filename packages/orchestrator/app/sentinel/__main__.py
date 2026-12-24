@@ -28,6 +28,7 @@ def main() -> None:
     try:
         guard.run(max(1.0, args.interval))
     except KeyboardInterrupt:
+        guard.finish()
         print("Guard stopped.")
 
 

@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from concurrent.futures import Executor, Future
 
 import pytest
 
@@ -249,7 +250,7 @@ def test_rules(kind, with_error, age, good, action, code_fix):
 
 def test_out_of_memory_and_already_back():
     problem = Problem(kind=Kind.OUT_OF_MEMORY, title="x", since=T0)
-    assert decide(problem, GOOD, None, running=True).action == Action.REPORT
+    assert decide(problem, GOOD, None, running=True).action == Action.WAIT
 
 
 @pytest.mark.parametrize("flag", ["restored", "database_change"])
@@ -262,6 +263,8 @@ def test_no_rollback_from_a_restored_release_or_past_a_database_change(flag):
 @pytest.mark.parametrize("tried,age,action", [
     (Action.RESTART, 60, Action.ROLL_BACK),
     (Action.RESTART, 3600, Action.REPORT),
+    (Action.WAIT, 60, Action.ROLL_BACK),
+    (Action.WAIT, 3600, Action.REPORT),
     (Action.ROLL_BACK, 60, Action.REPORT),
 ])
 def test_what_follows_an_action_that_did_not_help(tried, age, action):
@@ -400,6 +403,18 @@ def test_log_scrubbing_keeps_ordinary_text():
 # ─── Acting ───
 
 
+class Inline(Executor):
+    """Carries out an action at once, so the tests don't depend on timing."""
+
+    def submit(self, call, *args):
+        future = Future()
+        try:
+            future.set_result(call(*args))
+        except Exception as e:
+            future.set_exception(e)
+        return future
+
+
 class FakeActions:
     """Changes the fake platform the way Docker would."""
 
@@ -431,7 +446,7 @@ def acting(tmp_path):
     """An app whose good release has just been replaced by one that stops answering."""
     def start(database_change=False, **kw):
         platform = FakePlatform()
-        guard = Guard(platform, Store(tmp_path), [], say=lambda _: None, actions=FakeActions(platform, **kw))
+        guard = Guard(platform, Store(tmp_path), [], say=lambda _: None, actions=FakeActions(platform, **kw), executor=Inline())
         run(platform, guard, 150)
         platform.state = snap(instance="c2", image="img-bad", created=platform.time, health="unhealthy")
         platform.state.release.database_change = database_change
@@ -511,3 +526,39 @@ def test_a_new_deployment_during_an_incident_starts_afresh(acting):
     run(platform, guard, 150)
     assert [i["status"] for i in saved(folder)] == ["recovered"]
     assert guard.store.last_good("shop", Release(image_id="next")).image_id == "img-fixed"
+
+
+def test_out_of_memory_again_after_docker_restarted_it(acting):
+    start, folder = acting
+    platform, guard, done = start()
+    platform.state.health = "healthy"
+    platform.crashes = [Exit(at=platform.time + 1, code=137, out_of_memory=True)]
+    run(platform, guard, 30)
+    assert done == [] and saved(folder)[0]["status"] == "healing"  # it is back: only watch
+    platform.crashes = [Exit(at=platform.time + 1, code=137, out_of_memory=True)]
+    run(platform, guard, 30)
+    assert done == ["roll_back"]
+
+
+def test_other_apps_are_watched_while_one_is_being_healed(tmp_path):
+    class Slow(Executor):
+        def submit(self, call, *args):
+            return Future()  # never ready
+
+    platform = FakePlatform()
+    platform.labelled_apps = lambda: ["slow", "shop"]
+    guard = Guard(platform, Store(tmp_path), [], say=lambda _: None, actions=FakeActions(platform), executor=Slow())
+    platform.state = snap(health="unhealthy")
+    run(platform, guard, 6)
+    assert {i["app"] for i in saved(tmp_path / ".pulse" / "incidents")} == {"slow", "shop"}
+    assert all(app.action for app in guard.apps.values())
+
+
+def test_guard_finishes_an_action_before_it_stops(acting):
+    start, folder = acting
+    platform, guard, done = start(restart_helps=True)
+    platform.time += 3
+    guard.check_all()
+    assert guard.apps["shop"].action
+    guard.finish()
+    assert saved(folder)[0]["actions"][0]["worked"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from datetime import datetime
 from typing import Callable, Optional, Protocol
 
@@ -44,7 +45,7 @@ def describe(decision: Decision) -> str:
     if decision.action == Action.ROLL_BACK and decision.target:
         name = decision.target.image or decision.target.image_id[:19]
         return f"roll back to {name}"
-    return {Action.RESTART: "restart the app", Action.REPORT: "alert a person"}.get(decision.action, decision.action.value)
+    return {Action.RESTART: "restart the app", Action.WAIT: "watch it", Action.REPORT: "alert a person"}.get(decision.action, decision.action.value)
 
 
 class _Watched:
@@ -57,17 +58,22 @@ class _Watched:
         self.incident: Optional[Incident] = None
         self.last_kind = None
         self.acted_at = 0.0
+        self.action: Optional[Future] = None  # an action that is still being carried out
+        self.action_began = 0.0
         self.missing = False
 
 
 class Guard:
-    def __init__(self, connector: Connector, store: Store, apps: list[str], say: Callable[[str], None] = print, actions: Optional[Actions] = None) -> None:
+    def __init__(self, connector: Connector, store: Store, apps: list[str], say: Callable[[str], None] = print, actions: Optional[Actions] = None,
+                 executor: Optional[Executor] = None) -> None:
         self.connector = connector
         self.store = store
         self.names = apps
         self.apps: dict[str, _Watched] = {}
         self._say = say
         self.actions = actions  # None: watch only
+        # stopping an app can take a while; the others are still watched meanwhile
+        self._executor = executor or ThreadPoolExecutor(max_workers=4)
 
     def say(self, app: str, text: str) -> None:
         self._say(f"{datetime.now():%H:%M:%S}  {app}: {scrub_log(text)}")
@@ -96,7 +102,18 @@ class Guard:
         for name in self.names or self.connector.labelled_apps():
             self.check(self.apps.setdefault(name, _Watched(name)))
 
+    def finish(self) -> None:
+        """Wait for actions that have begun, so that no app is left halfway."""
+        for app in self.apps.values():
+            if app.action:
+                self.say(app.name, "finishing the action that has begun")
+                self._collect(app)
+
     def check(self, app: _Watched) -> None:
+        if app.action:
+            if app.action.done():
+                self._collect(app)
+            return
         now = self.connector.now()
         snapshot = self.connector.snapshot(app.name)
         if snapshot is None:
@@ -136,7 +153,7 @@ class Guard:
             self._note(app, now, f"Still failing: {problem.title}")
             began = problem.model_copy(update={"since": incident.started_at})
             last_good = self.store.last_good(app.name, snapshot.release)
-            self._respond(app, after_failure(incident.actions[-1].action, began, snapshot.release, last_good), snapshot)
+            self._respond(app, after_failure(incident.decision.action, began, snapshot.release, last_good), snapshot)
         elif problem.kind != app.last_kind:  # the same incident, showing itself in another way
             if incident.error is None:
                 incident.error = problem.error
@@ -185,6 +202,9 @@ class Guard:
         if decision.action == Action.REPORT:
             self._ask_for_help(app, now, decision.reason)
             return
+        if decision.action == Action.WAIT:
+            self._start_checking(app, now, decision.reason)
+            return
         try:
             recent = self.store.actions_since(app.name, now - LIMIT_WINDOW)
             if recent < MAX_ACTIONS:
@@ -197,27 +217,38 @@ class Guard:
             return
 
         self._note(app, now, f"Going to {describe(decision)}. {decision.reason}")
+        app.action_began = now
+        if decision.action == Action.ROLL_BACK:
+            app.action = self._executor.submit(self.actions.roll_back, snapshot.instance, decision.target)
+        else:
+            app.action = self._executor.submit(self.actions.restart, snapshot.instance)
+
+    def _collect(self, app: _Watched) -> None:
+        """Write down how the action went."""
+        incident, decision = app.incident, app.incident.decision
         try:
-            if decision.action == Action.ROLL_BACK:
-                detail = self.actions.roll_back(snapshot.instance, decision.target)
-            else:
-                detail = self.actions.restart(snapshot.instance)
-            worked = True
+            detail, worked = app.action.result(), True
         except ActionFailed as e:
             detail, worked = str(e), False
+        app.action = None
         done = self.connector.now()
-        incident.actions.append(ActionTaken(at=now, action=decision.action, worked=worked, seconds=round(done - now, 1), detail=detail))
+        incident.actions.append(ActionTaken(
+            at=app.action_began, action=decision.action, worked=worked, seconds=round(done - app.action_began, 1), detail=detail,
+        ))
         if not worked:
             self._ask_for_help(app, done, detail)
             return
-        incident.status = "healing"
         if decision.action == Action.ROLL_BACK:
             incident.rolled_back_to = decision.target
-        # what happened before the action says nothing about whether it helped
+        self._start_checking(app, done, detail)
+
+    def _start_checking(self, app: _Watched, at: float, what: str) -> None:
+        app.incident.status = "healing"
+        # what happened before says nothing about whether it helped
         app.history = AppHistory()
-        app.events_until = app.acted_at = done
+        app.events_until = app.acted_at = at
         app.quiet_since = app.last_kind = None
-        self._note(app, done, f"{detail}. Checking that it helped")
+        self._note(app, at, f"{what.rstrip('.')}. Checking that it helped")
 
     def _ask_for_help(self, app: _Watched, at: float, why: str) -> None:
         app.incident.status = "needs_person"
