@@ -1,0 +1,50 @@
+name: Pulse heal
+description: Write and test a fix for a live crash that Pulse Guard reported as an issue, and open a draft pull request
+
+inputs:
+  api-key:
+    description: Your own AI key, from a repository secret
+    required: true
+  provider:
+    description: anthropic, openai or groq
+    default: anthropic
+  model:
+    description: Model to use (default is the provider's default in Pulse)
+    default: ""
+  issue:
+    description: Number of the issue
+    default: ${{ github.event.issue.number }}
+  github-token:
+    description: Token that may write contents, issues and pull requests
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Install Pulse
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/pulse-venv"
+        "$RUNNER_TEMP/pulse-venv/bin/pip" install --quiet --disable-pip-version-check -r "$GITHUB_ACTION_PATH/../../packages/orchestrator/requirements.txt"
+    - name: Repair the crash
+      shell: bash
+      # values go in as variables, never into the script itself
+      env:
+        LLM_API_KEY: ${{ inputs.api-key }}
+        LLM_PROVIDER: ${{ inputs.provider }}
+        LLM_MODEL: ${{ inputs.model }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PULSE_ISSUE: ${{ inputs.issue }}
+        LOG_LEVEL: ERROR
+        GIT_AUTHOR_NAME: pulse
+        GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        GIT_COMMITTER_NAME: pulse
+        GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      run: |
+        mkdir -p "$RUNNER_TEMP/pulse"
+        export PULSE_PROJECT_ROOT="$RUNNER_TEMP/pulse"
+        cd "$GITHUB_ACTION_PATH/../../packages/orchestrator"
+        "$RUNNER_TEMP/pulse-venv/bin/python" -m app.heal --issue "$PULSE_ISSUE" --github "$GITHUB_REPOSITORY" --code "$GITHUB_WORKSPACE"
