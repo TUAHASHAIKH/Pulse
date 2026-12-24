@@ -81,6 +81,14 @@ class Decision(BaseModel):
     needs_code_fix: bool = False
 
 
+class ActionTaken(BaseModel):
+    at: float
+    action: Action
+    worked: bool                  # Docker did it; whether it helped shows in the status
+    seconds: float = 0
+    detail: str = ""
+
+
 class TimelineEntry(BaseModel):
     at: float
     text: str
@@ -91,7 +99,7 @@ class Incident(BaseModel):
     app: str
     kind: Kind
     title: str
-    status: str = "open"          # open | recovered
+    status: str = "open"          # open | healing | needs_person | recovered
     started_at: float
     detected_at: float
     recovered_at: Optional[float] = None
@@ -100,4 +108,6 @@ class Incident(BaseModel):
     logs: str = ""
     decision: Decision
     watch_only: bool = True
+    actions: list[ActionTaken] = Field(default_factory=list)
+    rolled_back_to: Optional[Release] = None
     timeline: list[TimelineEntry] = Field(default_factory=list)
