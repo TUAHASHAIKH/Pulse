@@ -71,6 +71,7 @@ class Problem(BaseModel):
 class Action(str, Enum):
     ROLL_BACK = "roll_back"
     RESTART = "restart"
+    WAIT = "wait"             # the platform already restarted it: see whether that helped
     REPORT = "report"
 
 

@@ -30,7 +30,7 @@ def _go_back(why: str, problem: Problem, release: Release, last_good: Optional[R
 def decide(problem: Problem, release: Release, last_good: Optional[Release], running: bool = False) -> Decision:
     fix = needs_code_fix(problem)
     if problem.kind == Kind.OUT_OF_MEMORY and running:
-        return Decision(action=Action.REPORT, reason="It has already been started again.")
+        return Decision(action=Action.WAIT, reason="It has already been started again.")
     if problem.kind in (Kind.OUT_OF_MEMORY, Kind.MEMORY_LEAK):
         return Decision(action=Action.RESTART, reason="A restart frees the memory.", needs_code_fix=fix)
     if problem.kind == Kind.UNHEALTHY:
@@ -50,7 +50,8 @@ def decide(problem: Problem, release: Release, last_good: Optional[Release], run
 
 def after_failure(tried: Action, problem: Problem, release: Release, last_good: Optional[Release]) -> Decision:
     """The app still has a problem after an action. One more step at most, then a person."""
-    if tried == Action.RESTART and is_recent(problem, release):
+    restarted = tried in (Action.RESTART, Action.WAIT)
+    if restarted and is_recent(problem, release):
         return _go_back("The restart did not help, and the release is new.", problem, release, last_good)
-    done = "restart" if tried == Action.RESTART else "rollback"
+    done = "restart" if restarted else "rollback"
     return Decision(action=Action.REPORT, reason=f"The {done} did not help.", needs_code_fix=needs_code_fix(problem))
