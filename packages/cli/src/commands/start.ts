@@ -6,9 +6,7 @@
  * and graceful shutdown.
  */
 
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import {
   printBanner,
@@ -23,6 +21,7 @@ import {
   PULSE_DIM,
 } from "../utils/ui.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
+import { resolvePaths } from "../utils/paths.js";
 import { runAllChecks } from "../utils/prereqs.js";
 import {
   spawnOrchestrator,
@@ -33,51 +32,6 @@ import {
   waitForHealthy,
   type SpawnOptions,
 } from "../utils/process.js";
-
-// ─── Resolve Bundled Paths ───
-
-/**
- * When installed as an npm package, the orchestrator and dashboard
- * are bundled alongside the CLI at known relative paths.
- * When running in development, they're sibling packages in the monorepo.
- */
-export function resolvePaths(): { orchestratorDir: string; dashboardDir: string } {
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = dirname(__filename);
-
-  // In published package: dist/commands/start.js → ../../orchestrator/
-  const pkgOrchestratorDir = join(__dirname, "..", "..", "orchestrator");
-  // In monorepo dev: packages/cli/src/commands/ → packages/orchestrator/
-  const devOrchestratorDir = join(__dirname, "..", "..", "..", "..", "orchestrator");
-
-  const orchestratorDir = existsSync(join(pkgOrchestratorDir, "app"))
-    ? pkgOrchestratorDir
-    : existsSync(join(devOrchestratorDir, "app"))
-      ? devOrchestratorDir
-      : null;
-
-  // Dashboard
-  const pkgDashboardDir = join(__dirname, "..", "..", "dashboard");
-  const devDashboardDir = join(__dirname, "..", "..", "..", "..", "dashboard");
-
-  const dashboardDir = existsSync(pkgDashboardDir)
-    ? pkgDashboardDir
-    : existsSync(devDashboardDir)
-      ? devDashboardDir
-      : null;
-
-  if (!orchestratorDir) {
-    throw new Error(
-      "Could not find the orchestrator package. " +
-      "Make sure you're running from a Pulse project or the package is installed correctly."
-    );
-  }
-
-  return {
-    orchestratorDir,
-    dashboardDir: dashboardDir || "",
-  };
-}
 
 // ─── Start Command ───
 

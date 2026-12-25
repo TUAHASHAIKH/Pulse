@@ -27,7 +27,7 @@ import { changesSince, gitRoot, lastCommit, localChanges } from "../utils/git.js
 import { ensureVenv, installDeps } from "../utils/python.js";
 import { spawnOrchestrator, waitForHealthy } from "../utils/process.js";
 import { getCliVersion } from "../utils/version.js";
-import { resolvePaths } from "./review.js";
+import { resolvePaths } from "../utils/paths.js";
 
 
 const RANK: Record<Severity, number> = { critical: 3, warning: 2, info: 1 };

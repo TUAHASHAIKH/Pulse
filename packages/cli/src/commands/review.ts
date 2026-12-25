@@ -14,8 +14,7 @@ import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import * as readline from "node:readline";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import chalk from "chalk";
 import {
   printBanner,
@@ -34,6 +33,7 @@ import {
 } from "../utils/ui.js";
 import { postJson, type Review } from "../utils/api.js";
 import { gitRoot, localChanges, newFiles, pushedChanges } from "../utils/git.js";
+import { resolvePaths } from "../utils/paths.js";
 import { showReview } from "../utils/results.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import {
@@ -422,48 +422,6 @@ async function isOrchestratorRunning(baseUrl: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/**
- * Resolve paths to the bundled orchestrator and dashboard.
- * Same logic as start.ts — finds packages whether installed as npm or in monorepo.
- */
-export function resolvePaths(): { orchestratorDir: string; dashboardDir: string } {
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = dirname(__filename);
-
-  // In published package: dist/commands/review.js → ../../orchestrator/
-  const pkgOrchestratorDir = join(__dirname, "..", "..", "orchestrator");
-  // In monorepo dev: packages/cli/src/commands/ → packages/orchestrator/
-  const devOrchestratorDir = join(__dirname, "..", "..", "..", "..", "orchestrator");
-
-  const orchestratorDir = existsSync(join(pkgOrchestratorDir, "app"))
-    ? pkgOrchestratorDir
-    : existsSync(join(devOrchestratorDir, "app"))
-      ? devOrchestratorDir
-      : null;
-
-  // Dashboard
-  const pkgDashboardDir = join(__dirname, "..", "..", "dashboard");
-  const devDashboardDir = join(__dirname, "..", "..", "..", "..", "dashboard");
-
-  const dashboardDir = existsSync(pkgDashboardDir)
-    ? pkgDashboardDir
-    : existsSync(devDashboardDir)
-      ? devDashboardDir
-      : null;
-
-  if (!orchestratorDir) {
-    throw new Error(
-      "Could not find the orchestrator package. " +
-      "Make sure you're running from a Pulse project or the package is installed correctly."
-    );
-  }
-
-  return {
-    orchestratorDir,
-    dashboardDir: dashboardDir || "",
-  };
 }
 
 /**

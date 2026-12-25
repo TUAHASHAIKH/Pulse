@@ -2,7 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { join } from "node:path";
-import { resolvePaths } from "../commands/start.js";
+import { resolvePaths } from "./paths.js";
 import { ensureVenv, getVenvPython, installDeps } from "./python.js";
 import { createSpinner, printError } from "./ui.js";
 
