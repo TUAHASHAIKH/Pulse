@@ -21,11 +21,11 @@ import json
 import os
 import subprocess
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Optional
+from pathlib import Path, PurePosixPath
 
 from app.config import get_project_root
-from app.utils.files import write_atomic
+from app.context.diff_parser import is_noise
+from app.utils.files import decode, load_json, write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.state")
@@ -87,14 +87,14 @@ SKIP_DIRS = {
 # ─── File Discovery ───
 
 
-def _is_source_file(path: Path) -> bool:
-    """Check if a file should be treated as scannable source code."""
-    return path.suffix.lower() in SOURCE_EXTENSIONS
-
-
-def _should_skip_dir(dirname: str) -> bool:
-    """Check if a directory should be skipped entirely."""
-    return dirname in SKIP_DIRS
+def _is_wanted(path: PurePosixPath) -> bool:
+    """Source code that people write: no lock files, minified files or build output."""
+    return (
+        path.suffix.lower() in SOURCE_EXTENSIONS
+        and ".min." not in path.name.lower()
+        and not is_noise(path.as_posix())
+        and not SKIP_DIRS.intersection(path.parts)
+    )
 
 
 def collect_project_files(project_root: str) -> list[Path]:
@@ -109,41 +109,34 @@ def collect_project_files(project_root: str) -> list[Path]:
     Binary files, lockfiles, and files in SKIP_DIRS are excluded silently.
     """
     root = Path(project_root).resolve()
-    files: list[Path] = []
 
     # Try git ls-files first (respects .gitignore)
     try:
         result = subprocess.run(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            # -z: names as they are; without it git writes "caf\303\251.py"
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             cwd=str(root),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=15,
+            timeout=30,
         )
-        if result.returncode == 0 and result.stdout.strip():
-            for rel_path in result.stdout.strip().split("\n"):
-                abs_path = root / rel_path
-                if abs_path.is_file() and _is_source_file(abs_path):
-                    # Also check none of the parent dirs are in SKIP_DIRS
-                    parts = Path(rel_path).parts
-                    if not any(_should_skip_dir(p) for p in parts):
-                        files.append(abs_path)
+        if result.returncode == 0 and result.stdout:
+            names = sorted(set(filter(None, result.stdout.split("\0"))))  # a file in a merge conflict comes three times
+            files = [root / name for name in names if _is_wanted(PurePosixPath(name)) and (root / name).is_file()]
             logger.info(f"Collected {len(files)} source files via git ls-files")
-            return sorted(files)
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
+            return files
+    except (subprocess.TimeoutExpired, OSError) as e:
         logger.warning(f"git ls-files failed, falling back to manual walk: {e}")
 
     # Fallback: manual directory walk
+    files = []
     for dirpath, dirnames, filenames in os.walk(root):
         # Prune skipped directories in-place
-        dirnames[:] = [d for d in dirnames if not _should_skip_dir(d)]
-
-        for filename in filenames:
-            filepath = Path(dirpath) / filename
-            if _is_source_file(filepath):
-                files.append(filepath)
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        folder = Path(dirpath).relative_to(root)
+        files += [root / folder / name for name in filenames if _is_wanted(PurePosixPath((folder / name).as_posix()))]
 
     logger.info(f"Collected {len(files)} source files via directory walk")
     return sorted(files)
@@ -191,22 +184,21 @@ def load_state() -> dict:
         }
     }
     """
-    state_path = _get_state_path()
-    if state_path.exists():
-        try:
-            with open(state_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            logger.debug(f"State loaded from {state_path} ({len(data.get('files', {}))} files tracked)")
-            return data
-        except (json.JSONDecodeError, OSError) as e:
-            logger.warning(f"Failed to load state from {state_path}: {e}")
-
+    saved = load_json(_get_state_path()) or {}
+    files = saved.get("files")
     return {
         "schema_version": STATE_SCHEMA_VERSION,
         "last_scan": None,
         "scan_mode": None,
-        "files": {},
+        **saved,
+        "files": {k: v for k, v in files.items() if isinstance(v, dict)} if isinstance(files, dict) else {},
     }
+
+
+def forget_missing_files(state: dict, project_root: str) -> None:
+    """Deleted and renamed files stayed in the state forever."""
+    root = Path(project_root)
+    state["files"] = {path: entry for path, entry in state["files"].items() if (root / path).is_file()}
 
 
 def save_state(state: dict) -> bool:
@@ -257,8 +249,7 @@ def get_files_needing_scan(
     """
     root = Path(project_root).resolve()
     all_files = collect_project_files(project_root)
-    state = load_state()
-    file_states = state.get("files", {})
+    file_states = load_state()["files"]
 
     to_scan: list[Path] = []
     skipped = 0
@@ -282,10 +273,13 @@ def get_files_needing_scan(
 
         # Check against saved state
         rel_path = str(filepath.relative_to(root)).replace("\\", "/")
-        current_hash = file_sha256(filepath)
         prev = file_states.get(rel_path)
+        try:
+            unchanged = prev is not None and prev.get("sha256") == file_sha256(filepath)
+        except OSError:
+            continue  # deleted a moment ago, or not readable
 
-        if prev is not None and prev.get("sha256") == current_hash:
+        if unchanged:
             skipped += 1
         else:
             to_scan.append(filepath)
@@ -307,40 +301,26 @@ def get_files_needing_scan(
     return to_scan, stats
 
 
-def read_file_content(filepath: Path) -> Optional[str]:
+def read_files(files: list[Path], project_root: str) -> tuple[list[tuple[str, str]], dict[str, str]]:
     """
-    Read a source file's content as a string.
+    ((path, text) of every file, path → SHA-256 of exactly the bytes that were read).
 
-    Returns None if the file can't be read (binary content, encoding issues, etc.)
-    """
-    try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-            return f.read()
-    except OSError as e:
-        logger.warning(f"Failed to read {filepath}: {e}")
-        return None
-
-
-def build_file_content_payload(
-    files: list[Path],
-    project_root: str,
-) -> list[tuple[str, str]]:
-    """
-    Build (relative_path, content) pairs for a list of files.
-
-    Reads each file and returns a list of tuples suitable for
-    constructing the LLM user message.
+    A review takes minutes. A hash taken afterwards would belong to what the
+    file holds by then, and an edit made meanwhile would never be reviewed.
     """
     root = Path(project_root).resolve()
     pairs: list[tuple[str, str]] = []
-
+    hashes: dict[str, str] = {}
     for filepath in files:
-        content = read_file_content(filepath)
-        if content is not None:
-            rel_path = str(filepath.relative_to(root)).replace("\\", "/")
-            pairs.append((rel_path, content))
-
-    return pairs
+        try:
+            data = filepath.read_bytes()
+        except OSError as e:
+            logger.warning(f"Failed to read {filepath}: {e}")
+            continue
+        path = filepath.relative_to(root).as_posix()
+        pairs.append((path, decode(data).replace("\r\n", "\n")))
+        hashes[path] = hashlib.sha256(data).hexdigest()
+    return pairs, hashes
 
 
 def batch_files_by_size(

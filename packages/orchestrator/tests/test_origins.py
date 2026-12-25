@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main, settings_store
+from app import main, settings_store, state_tracker
 from app.ws.socket_server import sio
 
 client = TestClient(main.app, base_url="http://127.0.0.1:8000")
@@ -24,7 +24,7 @@ def settings_file(tmp_path, monkeypatch):
     ("POST", "/webhook/github", b"{}"),
 ])
 def test_another_website_is_refused(method, path, body, settings_file, monkeypatch):
-    monkeypatch.setattr(main.state_tracker, "get_files_needing_scan", lambda *a, **k: pytest.fail("the audit started"))
+    monkeypatch.setattr(state_tracker, "get_files_needing_scan", lambda *a, **k: pytest.fail("the audit started"))
     assert client.request(method, path, content=body, headers=EVIL).status_code == 403
     assert not settings_file.exists()
 
