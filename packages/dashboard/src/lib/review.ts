@@ -2,13 +2,8 @@
 
 import type { AgentResult, AgentRuntimeState, PulseEvent, RepairResult } from "./socket";
 
-/** An event as the orchestrator remembers it for a page that connects later. */
-export interface EarlierEvent {
-  type: PulseEvent["type"];
-  payload: Record<string, any>;
-  /** seconds since 1970 */
-  timestamp: number;
-}
+/** An event as the orchestrator remembers it for a page that connects later. Its time is in seconds. */
+export type EarlierEvent = Omit<PulseEvent, "id">;
 
 /** True until it was completed, failed or cancelled. A full audit starts and completes once per batch. */
 export function isRunning(events: PulseEvent[], reviewId: string): boolean {

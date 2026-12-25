@@ -43,7 +43,6 @@ export function OverviewView({
   const hookMissing = usePushHook(isConnected) === false;
   const last = reviewHistory[0];
   const isActive = currentReview?.isActive ?? false;
-  const model = Object.values(metrics.agentTokens).find((a) => a.model)?.model;
 
   const byAgent = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -117,7 +116,7 @@ export function OverviewView({
           <div className={ui.label}>Tokens this session</div>
           <div className={styles.statValue}>{metrics.totalTokens.toLocaleString()}</div>
           <div className={styles.statNote}>
-            {model ? model : "No LLM calls yet"}
+            {metrics.model ?? "No LLM calls yet"}
             {metrics.totalTokens > 0 && ` · ${metrics.inputTokens.toLocaleString()} in / ${metrics.outputTokens.toLocaleString()} out`}
           </div>
         </div>

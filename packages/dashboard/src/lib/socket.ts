@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
-import { io, Socket } from "socket.io-client";
+import { io } from "socket.io-client";
 import type { AgentStatus } from "./agents";
 import { getOrchestratorUrl } from "./config";
 import { agentStatesOf, catchUp, eventsOf, isRunning, tokensOf, type EarlierEvent } from "./review";
@@ -183,7 +183,6 @@ const EVENT_TYPES = [
 /* ─── Hook ─── */
 
 export function usePulseSocket() {
-  const [socket, setSocket] = useState<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [events, setEvents] = useState<PulseEvent[]>([]);
 
@@ -211,14 +210,10 @@ export function usePulseSocket() {
     }
     socketInstance.on("catch_up", (earlier: EarlierEvent[]) => setEvents((prev) => catchUp(prev, earlier, Date.now())));
 
-    setSocket(socketInstance);
-
     return () => {
       socketInstance.disconnect();
     };
   }, []);
-
-  const clearEvents = useCallback(() => setEvents([]), []);
 
   /* ─── Saved reviews (.pulse/history) ─── */
   const [savedReviews, setSavedReviews] = useState<ReviewSummary[]>([]);
@@ -328,95 +323,17 @@ export function usePulseSocket() {
   /* ─── Derived: Current Review ID ─── */
   const currentReviewId = currentReview?.reviewId || "";
 
-  /* ─── Derived: Latest Findings ─── */
-  const latestFindings = useMemo(
-    (): Finding[] => (currentReview?.results || []).flatMap((r) => r.findings || []),
-    [currentReview]
-  );
-
   /* ─── Derived: Aggregate Metrics ─── */
   const metrics = useMemo(() => {
-    const reviewStarts = events.filter((e) => e.type === "review_started");
-    const uniqueReviewIds = new Set(reviewStarts.map((e) => e.payload.review_id));
-    const totalReviews = uniqueReviewIds.size;
-
-    const reviewCompletions = events.filter((e) => e.type === "review_completed");
-    const totalFindings = reviewCompletions.reduce(
-      (acc, e) => acc + (e.payload.total_findings || 0),
-      0
-    );
-
-    const agentTokens: Record<string, { input: number; output: number; model: string; duration: number; findings: number }> = {};
-
-    for (const e of reviewCompletions) {
-      const results: AgentResult[] = e.payload.results || [];
-      for (const r of results) {
-        const inT = r.token_usage?.input_tokens || 0;
-        const outT = r.token_usage?.output_tokens || 0;
-
-        const name = r.agent_name || "unknown";
-        if (!agentTokens[name]) {
-          agentTokens[name] = { input: 0, output: 0, model: r.token_usage?.model || "", duration: 0, findings: 0 };
-        }
-        agentTokens[name].input += inT;
-        agentTokens[name].output += outT;
-        agentTokens[name].duration += r.duration_seconds || 0;
-        agentTokens[name].findings += r.findings?.length || 0;
-        if (r.token_usage?.model) agentTokens[name].model = r.token_usage.model;
-      }
-    }
-
     const { input: inputTokens, output: outputTokens } = tokensOf(events);
-    const totalTokens = inputTokens + outputTokens;
-
-    const criticalCount = reviewCompletions.reduce((acc, e) => {
-      const results: AgentResult[] = e.payload.results || [];
-      return (
-        acc +
-        results.reduce(
-          (a, r) => a + (r.findings?.filter((f) => f.severity === "critical").length || 0),
-          0
-        )
-      );
-    }, 0);
-
-    const warningCount = reviewCompletions.reduce((acc, e) => {
-      const results: AgentResult[] = e.payload.results || [];
-      return (
-        acc +
-        results.reduce(
-          (a, r) => a + (r.findings?.filter((f) => f.severity === "warning").length || 0),
-          0
-        )
-      );
-    }, 0);
+    const agents = events.filter((e) => e.type === "review_completed").flatMap((e) => (e.payload.results ?? []) as AgentResult[]);
+    const model = agents.find((r) => r.token_usage?.model)?.token_usage.model;
 
     // Real repair counts from events
     const repairsSucceeded = events.filter((e) => e.type === "repair_succeeded").length;
     const repairsFailed = events.filter((e) => e.type === "repair_failed").length;
 
-    // Total review duration from actual events
-    let totalDuration = 0;
-    for (const e of reviewCompletions) {
-      const results: AgentResult[] = e.payload.results || [];
-      for (const r of results) {
-        totalDuration += r.duration_seconds || 0;
-      }
-    }
-
-    return {
-      totalReviews,
-      totalFindings,
-      totalTokens,
-      inputTokens,
-      outputTokens,
-      criticalCount,
-      warningCount,
-      repairsSucceeded,
-      repairsFailed,
-      agentTokens,
-      totalDuration,
-    };
+    return { totalTokens: inputTokens + outputTokens, inputTokens, outputTokens, model, repairsSucceeded, repairsFailed };
   }, [events]);
 
   /* ─── Derived: Latest Repair Results ─── */
@@ -519,7 +436,6 @@ export function usePulseSocket() {
   }, [events, savedReviews]);
 
   return {
-    socket,
     isConnected,
     currentEvents,
     staticAnalysis,
@@ -529,11 +445,9 @@ export function usePulseSocket() {
     openReview,
     repairsRunning,
     events,
-    clearEvents,
     agentStates,
     currentReview,
     currentReviewId,
-    latestFindings,
     latestRepairs,
     metrics,
   };
