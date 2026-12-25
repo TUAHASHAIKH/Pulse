@@ -252,6 +252,7 @@ async def run_repair(
     last_patch = ""
     last_explanation = ""
     last_confidence = 0.0
+    ai_error = ""
 
     docker_available = await docker_runner.is_available()
 
@@ -310,6 +311,10 @@ async def run_repair(
         last_patch = fix_result["patch"]
         last_explanation = fix_result["explanation"]
         last_confidence = fix_result["confidence"]
+
+        if fix_result.get("error"):  # the AI client has already tried again where that helps
+            ai_error = f"The AI gave no fix: {fix_result['error']}"
+            break
 
         if not last_patch or last_confidence == 0.0:
             logger.warning(
@@ -394,7 +399,7 @@ async def run_repair(
         logger.warning(f"Repair attempt {attempt} failed: {checked.reason}")
 
     duration = time.time() - start_time
-    error_msg = (
+    error_msg = ai_error or (
         f"Failed to produce a working fix after {max_attempts} attempts. "
         f"Last error: {previous_errors[-1][:500] if previous_errors else 'unknown'}"
     )
@@ -409,7 +414,7 @@ async def run_repair(
         explanation=last_explanation,
         test_output=previous_errors[-1][:5000] if previous_errors else "",
         tests_passed=False,
-        attempts_taken=max_attempts,
+        attempts_taken=attempt,
         status=RepairStatus.FAILED,
         confidence=last_confidence,
         duration_seconds=round(duration, 2),
@@ -420,7 +425,7 @@ async def run_repair(
         "finding_index": finding_index,
         "finding_indices": indices,
         "finding_title": title,
-        "attempts": max_attempts,
+        "attempts": attempt,
         "error": error_msg,
         "duration": round(duration, 2),
     })

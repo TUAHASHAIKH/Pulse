@@ -308,7 +308,7 @@ def test_clean_review_comment_says_so():
 
 # ─── Repair loop (simulated sandbox) ───
 
-def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_code=None, broken=()):
+def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_code=None, broken=(), ai_error=""):
     """
     Run the real retry loop against a fake sandbox whose tests pass on attempt `passes_on`.
     `broken`: which calls to Docker fail (1 = the first).
@@ -355,7 +355,7 @@ def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_c
     async def fake_fix(previous_errors=None, **kwargs):
         log["errors_seen"].append(list(previous_errors or []))
         log["attempts"] += 1
-        return {"patch": "patch", "explanation": "e", "confidence": 0.9}
+        return {"patch": "patch", "explanation": "e", "confidence": 0.9, "error": ai_error}
 
     monkeypatch.setattr(repair_runner, "docker_runner", FakeDocker())
     monkeypatch.setattr(repair_runner.repair_agent, "generate_fix", fake_fix)
@@ -392,6 +392,13 @@ def test_when_docker_hangs_the_fix_is_kept_and_not_paid_for_again(monkeypatch, t
     assert result.status == RepairStatus.UNVERIFIED and result.patch == "patch" and log["attempts"] == 1
     assert "Restarting Docker usually helps" in result.test_output and "Read timed out" in result.test_output
     assert log["created"] == log["cleaned"]
+
+
+def test_a_refused_key_ends_the_repair_at_once(monkeypatch, tmp_path):
+    """It asked three times, and the reason was hidden behind "no viable patch"."""
+    result, log = _repair(monkeypatch, tmp_path, passes_on=1, ai_error="Your anthropic key was refused.")
+    assert result.status == RepairStatus.FAILED and result.attempts_taken == log["attempts"] == 1
+    assert result.error == "The AI gave no fix: Your anthropic key was refused."
 
 
 def test_repair_stops_after_three_attempts_and_cleans_up(monkeypatch, tmp_path):
