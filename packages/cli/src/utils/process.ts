@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import treeKill from "tree-kill";
-import { getVenvBin } from "./python.js";
+import { getVenvPython } from "./python.js";
 import { prefixStream } from "./ui.js";
 import chalk from "chalk";
 
@@ -45,19 +45,16 @@ export interface SpawnOptions {
  * Start the Python orchestrator via uvicorn from the venv.
  */
 export function spawnOrchestrator(opts: SpawnOptions): ChildProcess {
-  const uvicorn = getVenvBin(opts.venvPath, "uvicorn");
-
   const child = spawn(
-    uvicorn,
+    getVenvPython(opts.venvPath),
     [
-      "app.main:app",
+      "-m", "uvicorn", "app.main:app", // as a module: uvicorn.exe stops working when the project is moved
       "--host", HOST,
       "--port", String(opts.orchestratorPort),
     ],
     {
       cwd: opts.orchestratorDir,
       stdio: ["ignore", "pipe", "pipe"],
-      // On Windows, we need shell: false to use the venv binary directly
       env: {
         ...process.env,
         PULSE_PROJECT_ROOT: opts.projectRoot,

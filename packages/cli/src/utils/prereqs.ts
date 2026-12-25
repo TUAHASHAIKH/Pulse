@@ -28,11 +28,7 @@ const execAsync = promisify(exec);
  */
 export async function checkPython(): Promise<boolean> {
   try {
-    const pythonCmd = await findPython();
-    const { stdout } = await execAsync(
-      `${pythonCmd} -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')"`
-    );
-    printSuccess(`Python ${stdout.trim()}`);
+    printSuccess(`Python ${(await findPython()).version}`);
     return true;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);

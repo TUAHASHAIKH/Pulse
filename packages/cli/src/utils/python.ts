@@ -6,143 +6,90 @@
  * so the user never has to touch pip or venv manually.
  */
 
-import { execFile, exec } from "node:child_process";
-import { promisify } from "node:util";
-import { existsSync } from "node:fs";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 
-const execFileAsync = promisify(execFile);
-const execAsync = promisify(exec);
+const run = promisify(execFile);
 
-const MIN_PYTHON_VERSION = [3, 11];
+const CANDIDATES = process.platform === "win32"
+  ? [["python"], ["python3"], ["py", "-3"]]
+  : [["python3"], ["python"], ["python3.13"], ["python3.12"], ["python3.11"]];
 
 // ─── Find Python ───
 
-/**
- * Locate a Python 3.11+ binary on the system.
- * Tries `python3` first (Unix convention), then `python` (Windows).
- *
- * @returns Full path or command name of the Python binary
- * @throws Error with a helpful message if Python is not found or too old
- */
-export async function findPython(): Promise<string> {
-  const candidates = process.platform === "win32"
-    ? ["python", "python3", "py -3"]
-    : ["python3", "python"];
-
-  for (const cmd of candidates) {
+/** The first Python 3.11+ on this computer: how to start it, and its version. */
+export async function findPython(): Promise<{ command: string; args: string[]; version: string }> {
+  for (const [command, ...args] of CANDIDATES) {
     try {
-      const { stdout } = await execAsync(
-        `${cmd} -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"`
-      );
-
-      const version = stdout.trim();
-      const [major, minor] = version.split(".").map(Number);
-
-      if (major >= MIN_PYTHON_VERSION[0] && minor >= MIN_PYTHON_VERSION[1]) {
-        return cmd.includes(" ") ? cmd : cmd; // Return the command as-is
-      }
+      const { stdout } = await run(command, [...args, "-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"], { windowsHide: true });
+      const [major, minor] = stdout.trim().split(".").map(Number);
+      if (major === 3 && minor >= 11) return { command, args, version: stdout.trim() };
     } catch {
       // This candidate doesn't exist or failed — try next
-      continue;
     }
   }
-
   throw new Error(
-    `Python ${MIN_PYTHON_VERSION.join(".")}+ is required but was not found.\n` +
-    `  Install it from: https://www.python.org/downloads/\n` +
-    `  Make sure it's in your PATH.`
+    "Python 3.11+ is required but was not found.\n" +
+    "  Install it from: https://www.python.org/downloads/\n" +
+    "  Make sure it's in your PATH."
   );
 }
 
 // ─── Venv Management ───
 
+export function getVenvPython(venvPath: string): string {
+  return process.platform === "win32" ? join(venvPath, "Scripts", "python.exe") : join(venvPath, "bin", "python");
+}
+
 /**
- * Ensure a Python virtual environment exists at `.pulse/.venv/`.
- * Creates it if it doesn't exist.
- *
- * @param projectRoot - The project root directory (where .pulse/ lives)
- * @returns Path to the venv directory
+ * The Python environment in `.pulse/.venv/`. Made when it isn't there, and made
+ * anew when it doesn't work: its creation was interrupted, or the Python it
+ * came from is gone.
  */
 export async function ensureVenv(projectRoot: string): Promise<string> {
-  const pulseDir = join(projectRoot, ".pulse");
-  const venvPath = join(pulseDir, ".venv");
-
-  if (existsSync(venvPath)) {
-    return venvPath;
+  const venvPath = join(projectRoot, ".pulse", ".venv");
+  if (existsSync(getVenvPython(venvPath))) {
+    try {
+      await run(getVenvPython(venvPath), ["-c", "import pip"], { windowsHide: true });
+      return venvPath;
+    } catch {
+      // doesn't work any more
+    }
   }
-
-  // Ensure .pulse/ directory exists
-  await mkdir(pulseDir, { recursive: true });
-
-  const pythonCmd = await findPython();
-  await execAsync(`${pythonCmd} -m venv "${venvPath}"`);
-
+  const { command, args } = await findPython();
+  await mkdir(dirname(venvPath), { recursive: true });
+  await run(command, [...args, "-m", "venv", "--clear", venvPath], { windowsHide: true });
   return venvPath;
-}
-
-/**
- * Get the platform-correct path to a binary inside the venv.
- * Windows uses Scripts/, Unix uses bin/.
- */
-export function getVenvBin(venvPath: string, binary: string): string {
-  const binDir = process.platform === "win32" ? "Scripts" : "bin";
-  const ext = process.platform === "win32" ? ".exe" : "";
-  return join(venvPath, binDir, binary + ext);
-}
-
-/**
- * Get the venv Python path.
- */
-export function getVenvPython(venvPath: string): string {
-  return getVenvBin(venvPath, "python");
 }
 
 // ─── Dependency Installation ───
 
 /**
- * Install pip dependencies from requirements.txt, but only if
- * the requirements have changed since the last install.
- *
- * Uses a SHA-256 hash of requirements.txt stored in `.pulse/.deps-hash`
- * to skip redundant installs on subsequent runs.
- *
- * @param venvPath - Path to the venv directory
- * @param requirementsPath - Path to requirements.txt
- * @returns true if deps were installed, false if skipped
+ * Installs requirements.txt, unless exactly this list is installed already.
+ * Returns whether it had to. pip runs as a module of Python: pip.exe stops
+ * working when the project folder is moved or renamed.
  */
-export async function installDeps(
-  venvPath: string,
-  requirementsPath: string
-): Promise<boolean> {
-  const hashFile = join(venvPath, "..", ".deps-hash");
+export async function installDeps(venvPath: string, requirementsPath: string): Promise<boolean> {
+  const wanted = createHash("sha256").update(await readFile(requirementsPath)).digest("hex");
+  const noted = join(venvPath, ".deps-hash"); // in the environment itself: a new one has to be filled again
+  const installed = existsSync(noted) ? await readFile(noted, "utf-8") : "";
+  if (installed.trim() === wanted) return false;
 
-  // Hash the current requirements
-  const reqContent = await readFile(requirementsPath, "utf-8");
-  const currentHash = createHash("sha256").update(reqContent).digest("hex");
-
-  // Check if we've already installed this exact set of deps
-  if (existsSync(hashFile)) {
-    try {
-      const savedHash = await readFile(hashFile, "utf-8");
-      if (savedHash.trim() === currentHash) {
-        return false; // Already up to date
-      }
-    } catch {
-      // Hash file is corrupt — reinstall
-    }
+  try {
+    await run(getVenvPython(venvPath), ["-m", "pip", "install", "--disable-pip-version-check", "-r", requirementsPath], {
+      windowsHide: true,
+      maxBuffer: 1024 * 1024 * 10, // 10MB — pip can be verbose
+    });
+  } catch (err) {
+    const { stderr, message } = err as Error & { stderr?: string };
+    throw new Error((stderr?.trim() || message).split("\n").slice(-6).join("\n")); // the reason comes last
   }
 
-  // Install dependencies
-  const pip = getVenvBin(venvPath, "pip");
-  await execAsync(`"${pip}" install -r "${requirementsPath}"`, {
-    maxBuffer: 1024 * 1024 * 10, // 10MB — pip can be verbose
-  });
-
-  // Save the hash for next time
-  await writeFile(hashFile, currentHash, "utf-8");
-
+  await writeFile(noted, wanted, "utf-8");
+  await rm(join(venvPath, "..", ".deps-hash"), { force: true }); // where older versions noted it
   return true;
 }
