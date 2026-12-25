@@ -7,6 +7,8 @@ After:  retry once; if still unusable → AgentResult.error is set.
 
 import asyncio
 
+import pytest
+
 from app.agents.base_reviewer import BaseReviewer
 from app.integrations import llm_client as llm_module
 from app.integrations.llm_client import LLMResponse
@@ -52,6 +54,20 @@ def test_retry_recovers(monkeypatch):
     assert result.error is None
 
 
+def _costing(parsed, tokens):
+    response = _response(parsed)
+    response.token_usage = TokenUsage(input_tokens=tokens, output_tokens=1, model="m")
+    return response
+
+
+@pytest.mark.parametrize("second, error", [({"findings": []}, False), (None, True)])
+def test_both_calls_are_counted(monkeypatch, second, error):
+    """The user pays for the unusable answer too, also when the agent fails in the end."""
+    result, _ = _run_with_replies(monkeypatch, [_costing(None, 100), _costing(second, 200)])
+    assert bool(result.error) == error
+    assert result.token_usage == TokenUsage(input_tokens=300, output_tokens=2, model="m")
+
+
 def test_good_reply_needs_no_retry(monkeypatch):
     good = {"findings": [], "summary": "No security issues found."}
     result, calls = _run_with_replies(monkeypatch, [_response(good)])
@@ -61,7 +77,6 @@ def test_good_reply_needs_no_retry(monkeypatch):
 
 def test_daily_quota_is_not_retried(monkeypatch):
     """A tokens-per-day 429 must fail immediately with a clear message, not back off and retry."""
-    import pytest
     from app.config import settings
     from app.integrations.llm_client import LLMClient
 

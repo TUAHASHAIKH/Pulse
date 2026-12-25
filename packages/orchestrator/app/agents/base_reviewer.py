@@ -38,7 +38,7 @@ FINDINGS_SCHEMA: dict = {
     },
     "required": ["findings"],
 }
-from app.models.agent_models import AgentResult, Finding, Severity
+from app.models.agent_models import AgentResult, Finding, Severity, TokenUsage
 from app.settings_store import get_setting
 from app.utils.answers import as_confidence, as_line, as_text
 from app.utils.logger import setup_logger
@@ -170,6 +170,7 @@ class BaseReviewer:
     ) -> AgentResult:
         changed_files = changed_files or []
         start_time = time.time()
+        spent = TokenUsage()  # by every call, also one whose answer could not be used
 
         await emit_event("agent_started", {
             "agent": self.agent_name,
@@ -190,16 +191,19 @@ class BaseReviewer:
             deadline = time.monotonic() + timeout
 
             async def call_llm(message: str):
+                nonlocal spent
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise asyncio.TimeoutError()
-                return await asyncio.wait_for(
+                response = await asyncio.wait_for(
                     llm_client.call(
                         system_prompt=system_prompt, user_message=message, model=model,
                         result_schema=FINDINGS_SCHEMA,
                     ),
                     timeout=remaining,
                 )
+                spent += response.token_usage
+                return response
 
             try:
                 response = await call_llm(user_message)
@@ -248,7 +252,7 @@ class BaseReviewer:
                 agent_name=self.agent_name,
                 findings=findings,
                 summary=summary,
-                token_usage=response.token_usage,
+                token_usage=spent,
                 duration_seconds=round(duration, 2),
                 filtered=filtered,
             )
@@ -263,7 +267,7 @@ class BaseReviewer:
 
             logger.info(
                 f"{self.agent_name.title()} Agent finished — {len(findings)} findings, "
-                f"{duration:.1f}s, {response.token_usage.total_tokens} tokens"
+                f"{duration:.1f}s, {spent.total_tokens} tokens"
             )
             return result
 
@@ -283,6 +287,7 @@ class BaseReviewer:
                 agent_name=self.agent_name,
                 findings=[],
                 summary="",
+                token_usage=spent,
                 error=error_msg,
                 duration_seconds=round(duration, 2),
             )

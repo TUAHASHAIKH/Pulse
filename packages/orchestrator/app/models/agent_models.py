@@ -119,6 +119,13 @@ class TokenUsage(BaseModel):
     def total_tokens(self) -> int:
         return self.input_tokens + self.output_tokens
 
+    def __add__(self, other: "TokenUsage") -> "TokenUsage":
+        return TokenUsage(
+            input_tokens=self.input_tokens + other.input_tokens,
+            output_tokens=self.output_tokens + other.output_tokens,
+            model=other.model or self.model,
+        )
+
 
 class Finding(BaseModel):
     """
@@ -298,6 +305,10 @@ class RepairResult(BaseModel):
     tests_passed: bool = Field(
         default=False,
         description="Whether the test suite passed after applying the patch"
+    )
+    token_usage: TokenUsage = Field(
+        default_factory=TokenUsage,
+        description="Spent on all attempts together"
     )
     attempts_taken: int = Field(
         default=0,
