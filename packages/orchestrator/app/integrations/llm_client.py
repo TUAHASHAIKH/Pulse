@@ -489,17 +489,26 @@ class LLMClient:
     ) -> tuple[Any, float]:
         start = time.time()
         logger.info(f"Calling {provider_label} ({model})...")
-        response = await client.chat.completions.create(
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message},
-            ],
-        )
-        return response, time.time() - start
+        options: dict[str, Any] = {"temperature": temperature, "max_tokens": max_tokens}
+        while True:
+            try:
+                response = await client.chat.completions.create(
+                    model=model,
+                    response_format={"type": "json_object"},
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_message},
+                    ],
+                    **options,
+                )
+                return response, time.time() - start
+            except Exception as e:  # newer OpenAI models refuse both options
+                if "max_tokens" in options and "max_completion_tokens" in str(e):
+                    options["max_completion_tokens"] = options.pop("max_tokens")
+                elif "temperature" in options and "temperature" in str(e):
+                    del options["temperature"]
+                else:
+                    raise
 
     def _build_openai_response(
         self, response: Any, provider_label: str, model: str, duration: float

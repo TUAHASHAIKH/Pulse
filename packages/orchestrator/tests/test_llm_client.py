@@ -54,3 +54,15 @@ def test_the_error_says_what_to_do(monkeypatch, error, words):
     with pytest.raises(RuntimeError, match=words) as raised:
         ask(monkeypatch, error)()
     assert "sk-ab" not in str(raised.value)
+
+
+def test_newer_openai_models_are_asked_in_their_way(monkeypatch):
+    """They refuse max_tokens and temperature, so every review with them failed."""
+    answer, requests = ask(
+        monkeypatch,
+        Refused(400, "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."),
+        Refused(400, "Unsupported value: 'temperature' does not support 0.0 with this model."),
+        {"findings": []},
+    )()
+    assert answer.parsed_json == {"findings": []} and len(requests) == 3
+    assert "max_tokens" not in requests[-1] and "temperature" not in requests[-1] and requests[-1]["max_completion_tokens"] > 0
