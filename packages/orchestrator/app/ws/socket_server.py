@@ -19,7 +19,7 @@ Events emitted:
 """
 
 import socketio
-from app.config import settings
+from app.origins import ALLOWED_ORIGINS
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.socket")
@@ -28,11 +28,7 @@ logger = setup_logger("pulse.socket")
 # cors_allowed_origins controls which frontends can connect
 sio = socketio.AsyncServer(
     async_mode="asgi",
-    cors_allowed_origins=[
-        settings.dashboard_origin,
-        "http://localhost:3000",
-        "http://localhost:4000",
-    ],
+    cors_allowed_origins=ALLOWED_ORIGINS,
     logger=False,       # Socket.io's own logging is noisy; we use ours
     engineio_logger=False,
 )

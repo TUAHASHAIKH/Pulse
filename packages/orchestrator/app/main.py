@@ -32,6 +32,7 @@ from typing import Optional
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings, get_project_root
+from app.origins import ALLOWED_ORIGINS, OnlyFromTheDashboard
 from app.webhooks.github_handler import router as webhook_router
 from app.ws.socket_server import socket_app
 from app.models.webhook_events import HealthResponse
@@ -103,15 +104,12 @@ app = FastAPI(
 # Allow the Next.js dashboard to make requests to the API
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        settings.dashboard_origin,
-        "http://localhost:3000",
-        "http://localhost:4000",
-    ],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(OnlyFromTheDashboard)
 
 # ─── Register Routes ───
 app.include_router(webhook_router)
