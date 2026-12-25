@@ -52,8 +52,8 @@ async def prepare_context_node(state: ReviewState):
 
     # Pull requests are read from their own code. The static tools below still get
     # project_root: a pull request's code must never be able to run on this machine.
-    file_context, parsed, normalized_files = build_review_context(
-        diff, changed_files, state.get("code_root") or project_root
+    file_context, parsed, normalized_files = await asyncio.to_thread(
+        build_review_context, diff, changed_files, state.get("code_root") or project_root
     )
 
     static_findings: list[dict] = []

@@ -298,6 +298,24 @@ def test_a_review_is_saved_before_the_dashboard_hears_about_it(monkeypatch):
     assert r.review_id in listed
 
 
+def test_the_server_goes_on_while_a_large_review_is_prepared(monkeypatch):
+    _fake_llm(monkeypatch)
+    prepare = graph_builder.build_review_context
+    monkeypatch.setattr(graph_builder, "build_review_context", lambda *a: time.sleep(0.5) or prepare(*a))
+
+    async def longest_wait():
+        review = asyncio.create_task(review_runner.run_review(ReviewRequest(diff=DIFF, source=ReviewSource.MANUAL)))
+        longest = 0.0
+        while not review.done():
+            start = time.perf_counter()
+            await asyncio.sleep(0.01)
+            longest = max(longest, time.perf_counter() - start)
+        assert review.result().status == "completed"
+        return longest
+
+    assert asyncio.run(longest_wait()) < 0.4
+
+
 def test_unreachable_pull_request_is_announced_as_failed(monkeypatch):
     """Found in system testing: the dashboard kept showing the review as running forever."""
     events = _record_events(monkeypatch)

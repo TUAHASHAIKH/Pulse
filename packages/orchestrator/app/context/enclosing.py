@@ -59,16 +59,11 @@ def _python_regions(source: str, lines_of_interest: list[int]) -> list[tuple[int
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
         and getattr(n, "end_lineno", None)
     ]
-    regions = []
-    for line in lines_of_interest:
-        covering = [n for n in nodes if n.lineno <= line <= n.end_lineno]  # type: ignore[operator]
-        if not covering:
-            continue
-        # smallest enclosing; prefer a function over the class around it
-        best = min(covering, key=lambda n: (n.end_lineno - n.lineno))  # type: ignore[operator]
-        start = min([best.lineno] + [d.lineno for d in getattr(best, "decorator_list", [])])
-        regions.append((start, best.end_lineno))  # type: ignore[arg-type]
-    return regions
+    regions: dict[int, tuple[int, int]] = {}  # of each line. The largest first, so a function replaces the class around it
+    for n in sorted(nodes, key=lambda n: n.lineno - n.end_lineno):  # type: ignore[operator]
+        start = min([n.lineno] + [d.lineno for d in n.decorator_list])
+        regions.update(dict.fromkeys(range(n.lineno, n.end_lineno + 1), (start, n.end_lineno)))  # type: ignore
+    return [regions[line] for line in lines_of_interest if line in regions]
 
 
 def _brace_end(lines: list[str], start_idx: int) -> int | None:
