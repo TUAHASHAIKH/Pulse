@@ -6,9 +6,9 @@
  * and graceful shutdown.
  */
 
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess, type SpawnOptions as NodeSpawnOptions } from "node:child_process";
 import { readFile, writeFile, unlink, mkdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, openSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import treeKill from "tree-kill";
@@ -38,6 +38,21 @@ export interface SpawnOptions {
   venvPath: string;
   orchestratorDir: string;
   dashboardDir: string;
+  /** Goes on when this command has ended, and writes to a log file instead of the terminal. */
+  background?: boolean;
+}
+
+export const logPath = (projectRoot: string) => join(projectRoot, ".pulse", "pulse.log");
+
+/**
+ * Windows ends a normal child together with its parent, and a pipe to the
+ * terminal breaks then: in the background it needs a group and a file of its own.
+ */
+function outputOf(opts: SpawnOptions, flags: "w" | "a"): NodeSpawnOptions {
+  if (!opts.background) return { stdio: ["ignore", "pipe", "pipe"] };
+  mkdirSync(join(opts.projectRoot, ".pulse"), { recursive: true });
+  const log = openSync(logPath(opts.projectRoot), flags);
+  return { stdio: ["ignore", log, log], detached: true, windowsHide: true };
 }
 
 // ─── Spawn Orchestrator ───
@@ -55,7 +70,7 @@ export function spawnOrchestrator(opts: SpawnOptions): ChildProcess {
     ],
     {
       cwd: opts.orchestratorDir,
-      stdio: ["ignore", "pipe", "pipe"],
+      ...outputOf(opts, "w"),
       env: {
         ...process.env,
         PULSE_PROJECT_ROOT: opts.projectRoot,
@@ -83,7 +98,7 @@ export async function startOrchestrator(opts: SpawnOptions, limitMs = 120_000): 
   const child = spawnOrchestrator(opts);
   let ended = "";
   child.once("error", (err) => (ended = err.message));
-  child.once("exit", (code) => (ended ||= `it ended with code ${code}, the lines above say why`));
+  child.once("exit", (code) => (ended ||= `it ended with code ${code}, ${opts.background ? logPath(opts.projectRoot) : "the lines above"} say${opts.background ? "s" : ""} why`));
 
   const healthy = await waitForHealthy(`${apiUrl(opts.orchestratorPort)}/health`, limitMs, () => Boolean(ended));
   if (healthy && !ended) return child;
@@ -126,7 +141,7 @@ export function spawnDashboard(opts: SpawnOptions): ChildProcess {
     const cwdDir = dirname(serverPath);
     child = spawn("node", [serverPath], {
       cwd: cwdDir,
-      stdio: ["ignore", "pipe", "pipe"],
+      ...outputOf(opts, "a"),
       env: {
         ...process.env,
         PORT: String(opts.dashboardPort),
@@ -138,7 +153,7 @@ export function spawnDashboard(opts: SpawnOptions): ChildProcess {
     const npx = process.platform === "win32" ? "npx.cmd" : "npx";
     child = spawn(npx, ["next", "start", "-H", HOST, "-p", String(opts.dashboardPort)], {
       cwd: opts.dashboardDir,
-      stdio: ["ignore", "pipe", "pipe"],
+      ...outputOf(opts, "a"),
       env: { ...process.env },
       shell: process.platform === "win32",
     });

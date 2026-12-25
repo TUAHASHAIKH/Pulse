@@ -431,6 +431,7 @@ async function autoStartPulse(
     venvPath,
     orchestratorDir: paths.orchestratorDir,
     dashboardDir: paths.dashboardDir,
+    background: true, // the dashboard can stay open after the push
   };
 
   // Start orchestrator

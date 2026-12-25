@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { killProcessTree, startOrchestrator } from "../src/utils/process.js";
 import { newFolder, pulse, write } from "./helpers.js";
+
+const run = promisify(execFile);
 
 // Any environment with uvicorn: the one for working on the orchestrator
 const venvPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "orchestrator", ".venv");
@@ -21,16 +24,19 @@ async def app(scope, receive, send):
     await send({"type": "http.response.body", "body": json.dumps(dict(os.environ)).encode()})
 `;
 
-/** Starts a small Python program in the place of the orchestrator. */
-async function start(program: string, limitMs?: number) {
+/** A small Python program in the place of the orchestrator, and how to start it. */
+async function standIn(program: string) {
   const orchestratorDir = newFolder();
   write(orchestratorDir, { "app/main.py": program });
   const probe = createServer().listen(0, "127.0.0.1");
   await new Promise((ready) => probe.once("listening", ready));
   const orchestratorPort = (probe.address() as AddressInfo).port;
   await new Promise((closed) => probe.close(closed));
-  const options = { projectRoot: join(orchestratorDir, "my project"), orchestratorPort, dashboardPort: 3456, venvPath, orchestratorDir, dashboardDir: "" };
-  return { child: await startOrchestrator(options, limitMs), port: orchestratorPort, projectRoot: options.projectRoot };
+  return { projectRoot: join(orchestratorDir, "my project"), orchestratorPort, dashboardPort: 3456, venvPath, orchestratorDir, dashboardDir: "" };
+}
+async function start(program: string, limitMs?: number) {
+  const options = await standIn(program);
+  return { child: await startOrchestrator(options, limitMs), port: options.orchestratorPort, projectRoot: options.projectRoot };
 }
 const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
 
@@ -52,9 +58,21 @@ describe("starting and stopping", { skip, concurrency: 2 }, () => {
     const folder = newFolder();
     const program = `import os; open(r"${join(folder, "pid")}", "w").write(str(os.getpid()))\n` + ANSWERS.replace("STATUS", "500");
     await assert.rejects(start(program, 6000), /did not answer/);
-    const { readFileSync } = await import("node:fs");
     await sleep(500);
     assert.equal(alive(Number(readFileSync(join(folder, "pid"), "utf-8"))), false);
+  });
+
+  test("Pulse in the background outlives the command that started it", async () => {
+    const options = { ...await standIn(ANSWERS.replace("STATUS", "200")), background: true };
+    const { stdout } = await run(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+      import { startOrchestrator } from ${JSON.stringify(new URL("../src/utils/process.ts", import.meta.url).href)};
+      console.log("pid", (await startOrchestrator(${JSON.stringify(options)})).pid);
+      process.exit(0);`]);
+    await sleep(1000);
+    const answers = await fetch(`http://127.0.0.1:${options.orchestratorPort}/`).then((res) => res.ok, () => false);
+    await killProcessTree(Number(stdout.match(/pid (\d+)/)![1]));
+    assert.ok(answers);
+    assert.match(readFileSync(join(options.projectRoot, ".pulse", "pulse.log"), "utf-8"), /Uvicorn running/);
   });
 
   test("pulse stop ends Pulse and nothing else", async () => {
