@@ -61,10 +61,10 @@ export async function orchestrator(body: unknown, status = 200): Promise<{ port:
     let text = "";
     req.on("data", (part) => (text += part));
     req.on("end", () => {
-      const isReview = req.method === "POST";
-      if (isReview) sent.push({ path: req.url!, body: JSON.parse(text) });
-      res.writeHead(isReview ? status : 200, { "Content-Type": "application/json" });
-      res.end(typeof body === "string" ? body : JSON.stringify(isReview ? body : { status: "ok" }));
+      if (req.url === "/health") return res.end('{"status": "ok", "uptime_seconds": 1}');
+      sent.push({ path: req.url!, body: JSON.parse(text) });
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(typeof body === "string" ? body : JSON.stringify(body));
     });
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
