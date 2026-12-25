@@ -9,6 +9,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/index.ts",
+    "test": "node --import tsx --test tests/*.test.ts",
     "prepare-bundle": "tsx scripts/prepare.ts",
     "prepublishOnly": "npm run prepare-bundle"
   },

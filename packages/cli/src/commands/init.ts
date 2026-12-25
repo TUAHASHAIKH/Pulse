@@ -10,6 +10,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { input, select, confirm, password } from "@inquirer/prompts";
+import { gitSays } from "../utils/git.js";
 import {
   printBanner,
   printCompactBanner,
@@ -146,27 +147,26 @@ export async function initCommand(options: { force?: boolean }): Promise<void> {
 // ─── Helpers ───
 
 /**
- * Add `.pulse/` to .gitignore if it's not already there.
+ * Keeps .pulse/, which holds the API keys, out of git. Asks git itself: other
+ * lines can look alike, such as .pulseignore.
  */
-async function ensureGitignore(projectRoot: string): Promise<void> {
+export async function ensureGitignore(projectRoot: string): Promise<void> {
   const gitignorePath = join(projectRoot, ".gitignore");
+  const content = existsSync(gitignorePath) ? await readFile(gitignorePath, "utf-8") : "";
 
-  if (!existsSync(gitignorePath)) {
-    // No .gitignore — create one with just .pulse/
-    await writeFile(gitignorePath, ".pulse/\n", "utf-8");
-    printInfo("Created .gitignore with .pulse/ entry");
-    return;
+  const ignored = (await gitSays(projectRoot, "rev-parse", "--git-dir"))
+    ? await gitSays(projectRoot, "check-ignore", "-q", "--no-index", ".pulse/config.json")
+    : content.split(/\r?\n/).some((line) => /^\/?\.pulse\/?$/.test(line.trim()));
+
+  if (!ignored) {
+    const newline = content.includes("\r\n") ? "\r\n" : "\n";
+    const kept = content.trim() ? [content.trimEnd(), "", "# Pulse local data"] : [];
+    await writeFile(gitignorePath, [...kept, ".pulse/", ""].join(newline), "utf-8");
+    printInfo("Added .pulse/ to .gitignore");
   }
 
-  const content = await readFile(gitignorePath, "utf-8");
-
-  if (content.includes(".pulse")) {
-    // Already covered
-    return;
+  if (await gitSays(projectRoot, "ls-files", "--error-unmatch", ".pulse/config.json")) {
+    printWarning("Your keys are already in git. Run: git rm --cached .pulse/config.json");
+    printWarning("If you have pushed them, make new keys: anyone with access can read the old ones.");
   }
-
-  // Append .pulse/ to the existing .gitignore
-  const newContent = content.trimEnd() + "\n\n# Pulse local data\n.pulse/\n\n";
-  await writeFile(gitignorePath, newContent, "utf-8");
-  printInfo("Added .pulse/ to .gitignore");
 }
