@@ -254,7 +254,7 @@ export function printStatusTable(items: { label: string; status: string; detail?
 
 export function printReviewSummary(
   agents: { label: string; count: number; failed: boolean }[],
-  repairs: number,
+  fixes: { tested: number; untested: number },
   severity: { critical: number; warning: number; info: number }
 ): void {
   const width = 50;
@@ -278,12 +278,13 @@ export function printReviewSummary(
   }
 
   // Repairs
-  if (repairs > 0) {
+  if (fixes.tested + fixes.untested > 0) {
+    const generated = `${fixes.tested} fix${fixes.tested !== 1 ? "es" : ""} generated`;
     console.log(
       "  " + PULSE_DIM(BOX.v) + "  " +
       "🔧 " +
       PULSE_GRAY("Repair Agent".padEnd(16)) +
-      PULSE_CYAN(`${repairs} fix${repairs !== 1 ? "es" : ""} generated`)
+      PULSE_CYAN(fixes.tested ? generated + (fixes.untested ? `, ${fixes.untested} not tested` : "") : `${fixes.untested} not tested`)
     );
   }
 

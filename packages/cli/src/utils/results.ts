@@ -30,6 +30,7 @@ export function showReview(review: Review, short = false): number {
   }
 
   const count = (severity: string) => findings.filter((finding) => finding.severity === severity).length;
+  const repairs = (status: string) => (review.repair_results ?? []).filter((repair) => repair.status === status).length;
   const critical = count("critical");
   const warning = count("warning");
   printReviewSummary(
@@ -38,7 +39,7 @@ export function showReview(review: Review, short = false): number {
       count: agent.findings.length,
       failed: Boolean(agent.error),
     })),
-    (review.repair_results ?? []).filter((repair) => repair.status === "succeeded").length,
+    { tested: repairs("succeeded"), untested: repairs("unverified") },
     { critical, warning, info: findings.length - critical - warning },
   );
   if (short) return findings.length;
@@ -55,6 +56,10 @@ export function showReview(review: Review, short = false): number {
       console.log(`         ${PULSE_DIM(`${finding.file}:${finding.line}`)}`);
       console.log(`         ${PULSE_GRAY(finding.explanation)}`);
     }
+  }
+  if (repairs("succeeded") + repairs("unverified")) {
+    console.log();
+    printInfo("Open the dashboard to see the fixes and apply them.");
   }
   return findings.length;
 }

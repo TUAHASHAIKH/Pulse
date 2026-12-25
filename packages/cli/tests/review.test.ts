@@ -64,4 +64,11 @@ describe("pulse review", { concurrency: 4 }, () => {
     assert.match(out, /app\.py:7/);
     assert.ok(out.indexOf("Worse") < out.indexOf("Query built from text"), out);
   });
+
+  test("fixes that were made are mentioned", async () => {
+    const fixes = ["succeeded", "succeeded", "unverified", "failed"].map((status) => ({ status }));
+    const { out } = await reviewing(review([agent("security", [finding()])], { repair_results: fixes }));
+    assert.match(out, /2 fixes generated, 1 not tested/);
+    assert.match(out, /dashboard/);
+  });
 });
