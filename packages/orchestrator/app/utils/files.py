@@ -7,7 +7,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 WAIT = 1.0  # seconds to wait for another program to let go of a file
 
@@ -20,6 +20,16 @@ def decode(data: bytes) -> str:
 
 def read_text(path: Path) -> str:
     return decode(path.read_bytes())
+
+
+def inside(root: Path, path: str) -> Optional[Path]:
+    """The file in the project, or None if the path leads out of it or into .git or .pulse."""
+    target = (root / path).resolve()
+    try:
+        parts = target.relative_to(root.resolve()).parts
+    except ValueError:
+        return None
+    return None if not parts or parts[0] in (".git", ".pulse") else target
 
 
 def load_json(path: Path, shape: type = dict) -> Any:

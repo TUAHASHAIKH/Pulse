@@ -11,6 +11,7 @@ from typing import Optional
 from app.context.diff_parser import ParsedDiff, content_matches_diff, parse_diff
 from app.context.enclosing import build_enclosing_context
 from app.settings_store import get_setting
+from app.utils.files import inside
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.context")
@@ -76,14 +77,12 @@ def _find_test_file(project_root: Path, file_path: str) -> Optional[Path]:
 
 
 def _resolve_file(project_root: Path, file_path: str) -> Optional[Path]:
-    normalized = file_path.replace("\\", "/").lstrip("/")
-    direct = project_root / normalized
-    if direct.is_file():
-        return direct
-    for match in project_root.rglob(Path(normalized).name):
-        if match.is_file() and str(match.relative_to(project_root)).replace("\\", "/") == normalized:
-            return match
-    return None
+    """
+    The file in the project. The path can come from an AI's answer, so it must
+    not lead out of the project, or to the API key in .pulse/config.json.
+    """
+    path = inside(project_root, file_path.replace("\\", "/").lstrip("/"))
+    return path if path and path.is_file() else None
 
 
 def build_review_context(

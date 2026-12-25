@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from app.utils.files import inside
+
 _NUMBERS = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 _GIT_HEADER = re.compile(
     r"^(?:diff --git |index [0-9a-f]+\.\.[0-9a-f]+|(?:new|deleted) file mode \d|(?:old|new) mode \d|similarity index |rename (?:from|to) )"
@@ -189,16 +191,6 @@ def _diff(change: Change, before: str, after: str) -> str:
     source = "/dev/null" if change.new_file else f"a/{change.path}{tab}"
     lines = difflib.unified_diff(split(before), split(after), source, f"b/{change.path}{tab}")
     return "".join(l if l.endswith("\n") else l + "\n\\ No newline at end of file\n" for l in lines)
-
-
-def inside(root: Path, path: str) -> Optional[Path]:
-    """The file in the project, or None if the path leads out of it or into .git or .pulse."""
-    target = (root / path).resolve()
-    try:
-        parts = target.relative_to(root.resolve()).parts
-    except ValueError:
-        return None
-    return None if not parts or parts[0] in (".git", ".pulse") else target
 
 
 def fit(patch: str, root: Path) -> Fitted:
