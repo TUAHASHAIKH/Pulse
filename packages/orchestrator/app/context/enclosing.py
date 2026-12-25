@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import ast
 import re
+from functools import cache
 from pathlib import Path
 
 MAX_REGION_LINES = 80        # bigger functions are trimmed to a window around the change
 WINDOW = 15                  # lines either side when trimming / no function found
 MAX_TOTAL_CHARS = 9000       # budget for this whole section
+LONGEST_SIGNATURE = 500      # characters; longer lines are data or minified code
 
 BRACE_EXTS = {
     ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
@@ -89,20 +91,22 @@ def _brace_end(lines: list[str], start_idx: int) -> int | None:
 
 
 def _brace_regions(lines: list[str], lines_of_interest: list[int]) -> list[tuple[int, int]]:
+    @cache  # neighbouring lines ask about the same functions again and again
+    def end_of(s: int) -> int | None:
+        """Last line of the function that starts here, or None when none does."""
+        text = lines[s].strip()  # the pattern gets slow with a deep indentation
+        if len(text) > LONGEST_SIGNATURE or CONTROL_WORDS.match(text) or not SIGNATURE.match(text):
+            return None
+        return _brace_end(lines, s)
+
     regions = []
     for line in lines_of_interest:
         idx = line - 1
-        found = None
         for s in range(min(idx, len(lines) - 1), max(-1, idx - 400), -1):
-            text = lines[s]
-            if CONTROL_WORDS.match(text) or not SIGNATURE.match(text):
-                continue
-            end = _brace_end(lines, s)
-            if end is not None and s <= idx <= end:
-                found = (s + 1, end + 1)
+            end = end_of(s)
+            if end is not None and idx <= end:
+                regions.append((s + 1, end + 1))
                 break
-        if found:
-            regions.append(found)
     return regions
 
 

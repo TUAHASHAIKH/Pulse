@@ -1,5 +1,7 @@
 """Enclosing-function context shown to agents around each change."""
 
+import time
+
 from app.context.context_builder import build_review_context
 from app.context.enclosing import MAX_REGION_LINES, build_enclosing_context, enclosing_regions
 
@@ -70,3 +72,15 @@ def test_disk_version_mismatch_gives_no_surrounding_code(tmp_path):
     )
     ctx, _, _ = build_review_context(diff, ["h.py"], str(tmp_path))
     assert "Surrounding Code" not in ctx
+
+
+def test_a_large_change_is_quick():
+    """A 1,200-line TypeScript file took 7 seconds, and the dashboard stood still meanwhile."""
+    source = []
+    for f in range(60):
+        source.append(f"export async function handler{f}(request, response) {{")
+        source += [f'        const value{n} = await repository.find(request.params.id, {{ include: ["items"], limit: {n} }});' for n in range(18)]
+        source.append("}")
+    start = time.perf_counter()
+    regions = enclosing_regions("a.ts", "\n".join(source), list(range(2, len(source), 2)))
+    assert time.perf_counter() - start < 1 and regions == [(1, 1200)]
