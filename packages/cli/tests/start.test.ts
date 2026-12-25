@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
+import { dirname, join } from "node:path";
+import { describe, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { killProcessTree, startOrchestrator } from "../src/utils/process.js";
+import { newFolder, pulse, write } from "./helpers.js";
+
+// Any environment with uvicorn: the one for working on the orchestrator
+const venvPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "orchestrator", ".venv");
+const skip = existsSync(venvPath) ? false : "needs packages/orchestrator/.venv";
+
+const ANSWERS = `import json, os
+async def app(scope, receive, send):
+    if scope["type"] != "http": return
+    await send({"type": "http.response.start", "status": STATUS, "headers": []})
+    await send({"type": "http.response.body", "body": json.dumps(dict(os.environ)).encode()})
+`;
+
+/** Starts a small Python program in the place of the orchestrator. */
+async function start(program: string, limitMs?: number) {
+  const orchestratorDir = newFolder();
+  write(orchestratorDir, { "app/main.py": program });
+  const probe = createServer().listen(0, "127.0.0.1");
+  await new Promise((ready) => probe.once("listening", ready));
+  const orchestratorPort = (probe.address() as AddressInfo).port;
+  await new Promise((closed) => probe.close(closed));
+  const options = { projectRoot: join(orchestratorDir, "my project"), orchestratorPort, dashboardPort: 3456, venvPath, orchestratorDir, dashboardDir: "" };
+  return { child: await startOrchestrator(options, limitMs), port: orchestratorPort, projectRoot: options.projectRoot };
+}
+const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+
+describe("starting and stopping", { skip, concurrency: 2 }, () => {
+
+  test("the orchestrator learns the project and the port of the dashboard", async () => {
+    const { child, port, projectRoot } = await start(ANSWERS.replace("STATUS", "200"));
+    const env = await (await fetch(`http://127.0.0.1:${port}/health`)).json() as Record<string, string>;
+    await killProcessTree(child.pid!);
+    assert.deepEqual([env.PULSE_PROJECT_ROOT, env.DASHBOARD_PORT], [projectRoot, "3456"]);
+  });
+
+  test("a crash at the start is noticed at once", async () => {
+    const begin = Date.now();
+    await assert.rejects(start("raise SystemExit('a package is missing')"), /ended with code 1/);
+    assert.ok(Date.now() - begin < 15_000);
+  });
+
+  test("an orchestrator that never answers is not left running", async () => {
+    const folder = newFolder();
+    const program = `import os; open(r"${join(folder, "pid")}", "w").write(str(os.getpid()))\n` + ANSWERS.replace("STATUS", "500");
+    await assert.rejects(start(program, 6000), /did not answer/);
+    const { readFileSync } = await import("node:fs");
+    await sleep(500);
+    assert.equal(alive(Number(readFileSync(join(folder, "pid"), "utf-8"))), false);
+  });
+});

@@ -25,7 +25,7 @@ import type { ChildProcess } from "node:child_process";
 import { postJson, type Finding, type Review, type Severity } from "../utils/api.js";
 import { changesSince, gitRoot, lastCommit, localChanges } from "../utils/git.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
-import { spawnOrchestrator, waitForHealthy } from "../utils/process.js";
+import { startOrchestrator } from "../utils/process.js";
 import { getCliVersion } from "../utils/version.js";
 import { resolvePaths } from "../utils/paths.js";
 
@@ -59,7 +59,7 @@ export async function ciReviewCommand(options: CiOptions): Promise<void> {
     const projectRoot = await gitRoot();
     if (!(await isHealthy(baseUrl))) {
       log(`No orchestrator on :${port} — starting one for this review...`);
-      started = await startOrchestrator(projectRoot, port);
+      started = await prepareAndStart(projectRoot, port);
     }
 
     const body = await buildRequest(options, projectRoot);
@@ -140,24 +140,11 @@ async function isHealthy(baseUrl: string): Promise<boolean> {
   }
 }
 
-async function startOrchestrator(projectRoot: string, port: number): Promise<ChildProcess> {
-  const paths = resolvePaths();
+async function prepareAndStart(projectRoot: string, port: number): Promise<ChildProcess> {
+  const { orchestratorDir } = resolvePaths();
   const venvPath = await ensureVenv(projectRoot);
-  await installDeps(venvPath, join(paths.orchestratorDir, "requirements.txt"));
-  const child = spawnOrchestrator({
-    projectRoot,
-    orchestratorPort: port,
-    dashboardPort: 0,
-    venvPath,
-    orchestratorDir: paths.orchestratorDir,
-    dashboardDir: "",
-  });
-  child.on("error", () => {});
-  if (!(await waitForHealthy(`http://localhost:${port}/health`, 60_000))) {
-    if (child.pid) treeKill(child.pid);
-    throw new Error("Orchestrator failed to start (health check timed out)");
-  }
-  return child;
+  await installDeps(venvPath, join(orchestratorDir, "requirements.txt"));
+  return startOrchestrator({ projectRoot, orchestratorPort: port, dashboardPort: 0, venvPath, orchestratorDir, dashboardDir: "" });
 }
 
 // ─── Output ───

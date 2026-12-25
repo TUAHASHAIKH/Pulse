@@ -24,7 +24,7 @@ import { ensureVenv, installDeps } from "../utils/python.js";
 import { resolvePaths } from "../utils/paths.js";
 import { runAllChecks } from "../utils/prereqs.js";
 import {
-  spawnOrchestrator,
+  startOrchestrator,
   spawnDashboard,
   writePidFile,
   removePidFile,
@@ -115,26 +115,14 @@ export async function startCommand(options: {
   const orchestratorSpinner = createSpinner("Starting orchestrator...");
   orchestratorSpinner.start();
 
-  const orchestrator = spawnOrchestrator(spawnOpts);
-
-  orchestrator.on("error", (err) => {
-    orchestratorSpinner.fail(`Orchestrator failed to start: ${err.message}`);
-    process.exit(1);
-  });
-
-  // Wait for orchestrator to be healthy
-  const orchestratorHealthy = await waitForHealthy(
-    `http://localhost:${orchestratorPort}/health`,
-    30_000
-  );
-
-  if (!orchestratorHealthy) {
-    orchestratorSpinner.fail("Orchestrator failed to start (health check timed out)");
-    await killProcessTree(orchestrator.pid!);
+  let orchestrator: ChildProcess;
+  try {
+    orchestrator = await startOrchestrator(spawnOpts);
+    orchestratorSpinner.succeed("Orchestrator is running");
+  } catch (err: unknown) {
+    orchestratorSpinner.fail(`Orchestrator failed to start: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   }
-
-  orchestratorSpinner.succeed("Orchestrator is running");
 
   // Start dashboard (unless --no-dashboard)
   let dashboard: ChildProcess | null = null;

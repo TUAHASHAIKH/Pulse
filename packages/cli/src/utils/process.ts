@@ -74,6 +74,23 @@ export function spawnOrchestrator(opts: SpawnOptions): ChildProcess {
   return child;
 }
 
+/**
+ * Starts the orchestrator and waits until it answers. An early end is noticed at
+ * once, so the limit can be long: the first start on a slow computer takes a while.
+ */
+export async function startOrchestrator(opts: SpawnOptions, limitMs = 120_000): Promise<ChildProcess> {
+  const child = spawnOrchestrator(opts);
+  let ended = "";
+  child.once("error", (err) => (ended = err.message));
+  child.once("exit", (code) => (ended ||= `it ended with code ${code}, the lines above say why`));
+
+  const healthy = await waitForHealthy(`http://127.0.0.1:${opts.orchestratorPort}/health`, limitMs, () => Boolean(ended));
+  if (healthy && !ended) return child;
+  const reason = ended || `it did not answer within ${limitMs / 1000} seconds`;
+  if (child.pid && !ended) await killProcessTree(child.pid);
+  throw new Error(reason);
+}
+
 // ─── Spawn Dashboard ───
 
 /**
@@ -208,33 +225,18 @@ export async function killProcessTree(pid: number): Promise<void> {
 // ─── Health Polling ───
 
 /**
- * Poll a URL until it returns a successful response.
- * Used to wait for the orchestrator and dashboard to be ready.
- *
- * @param url - URL to poll
- * @param timeoutMs - Maximum time to wait (default: 30 seconds)
- * @param intervalMs - Time between polls (default: 500ms)
- * @returns true if healthy, false if timed out
+ * Polls a URL until it answers. Returns false when the time is over, or when
+ * `ended` says that there is nothing left to wait for.
  */
-export async function waitForHealthy(
-  url: string,
-  timeoutMs: number = 30_000,
-  intervalMs: number = 500
-): Promise<boolean> {
+export async function waitForHealthy(url: string, timeoutMs = 30_000, ended = () => false): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !ended()) {
     try {
-      const response = await fetch(url);
-      if (response.ok) {
-        return true;
-      }
+      if ((await fetch(url, { signal: AbortSignal.timeout(5000) })).ok) return true;
     } catch {
       // Server not ready yet — keep polling
     }
-
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    await new Promise((resolve) => setTimeout(resolve, 500));
   }
-
   return false;
 }

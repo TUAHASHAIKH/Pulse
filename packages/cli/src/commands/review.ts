@@ -37,7 +37,7 @@ import { resolvePaths } from "../utils/paths.js";
 import { showReview } from "../utils/results.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import {
-  spawnOrchestrator,
+  startOrchestrator,
   spawnDashboard,
   writePidFile,
   waitForHealthy,
@@ -453,18 +453,7 @@ async function autoStartPulse(
   };
 
   // Start orchestrator
-  const orchestrator = spawnOrchestrator(spawnOpts);
-  orchestrator.on("error", () => {});
-
-  // Wait for orchestrator to be healthy
-  const orchestratorHealthy = await waitForHealthy(
-    `http://localhost:${orchestratorPort}/health`,
-    30_000
-  );
-
-  if (!orchestratorHealthy) {
-    throw new Error("Orchestrator failed to start (health check timed out)");
-  }
+  const orchestrator = await startOrchestrator(spawnOpts);
 
   // Start dashboard
   let dashboard: ChildProcess | null = null;
