@@ -13,3 +13,11 @@ test("every file of a patch is named, git's other header lines are left out", ()
   const file = (name: string) => `diff --git a/${name} b/${name}\nindex 1..2 100644\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-a\n+b\n`;
   assert.deepEqual(show(file("one.py") + file("two.py")), ["hunk|@@ -1 +1 @@", "del|-a", "add|+b", "file|two.py", "hunk|@@ -1 +1 @@", "del|-a", "add|+b"]);
 });
+
+test("no line is left out when the AI miscounted them", () => {
+  assert.deepEqual(show("--- a/one.py\n+++ b/one.py\n@@ -1 +1 @@\n-a\n+b\n-c\n+d\n--- a/two.py\n+++ b/two.py\n@@ -1 +1 @@\n-e\n+f\n"),
+    ["hunk|@@ -1 +1 @@", "del|-a", "add|+b", "del|-c", "add|+d", "file|two.py", "hunk|@@ -1 +1 @@", "del|-e", "add|+f"]);
+  assert.deepEqual(show("--- a/one.py\n+++ b/one.py\n@@ -1,9 +1,9 @@\n-a\n+b\ndiff --git a/two.py b/two.py\n--- a/two.py\n+++ b/two.py\n@@ -1 +1 @@\n-e\n"),
+    ["hunk|@@ -1,9 +1,9 @@", "del|-a", "add|+b", "file|two.py", "hunk|@@ -1 +1 @@", "del|-e"]);
+  assert.deepEqual(show("not a patch at all"), ["same|not a patch at all"]);
+});
