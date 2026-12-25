@@ -89,3 +89,18 @@ def test_names_that_start_with_a_dot_can_be_ignored(path, pattern):
     """The dot was cut off, so an ignored .env was still sent to the AI."""
     assert is_ignored_path(path, [pattern])
     assert not is_ignored_path("src/env.py", [".env"])
+
+
+@pytest.mark.parametrize("path, pattern", [
+    ("dist/a.js", "dist"), ("web/node_modules/x/i.js", "node_modules"), ("src/generated/a/b.ts", "src/generated"), ("legacy/a.py", "/legacy"),
+    ("x.gen.py", "**/x.gen.py"), ("a/b/x.gen.py", "**/x.gen.py"), ("src/c.py", "src/**/c.py"), ("src/a/b/c.py", "src/**/c.py"), ("src/a/b.py", "src/**"),
+])
+def test_a_folder_covers_what_is_in_it(path, pattern):
+    assert is_ignored_path(path, [pattern])
+
+
+@pytest.mark.parametrize("path, pattern", [
+    ("distribution/a.js", "dist"), ("a/src/generated/b.ts", "src/generated"), ("src/legacy/a.py", "/legacy"), ("build", "build/"), ("src/a.py", "**/b.py"),
+])
+def test_other_files_are_still_reviewed(path, pattern):
+    assert not is_ignored_path(path, [pattern])

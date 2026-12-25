@@ -6,10 +6,12 @@ Three sources, all local to the user's project:
 1. `.pulseignore` (project root): gitignore-style path patterns. Matching files
    are removed from the diff BEFORE review — never sent to the LLM.
        # comments, blank lines ignored
-       dist/            directory anywhere in the tree
+       dist             file or directory with this name, anywhere in the tree
+       dist/            only a directory
        /legacy/         directory at the root only
        *.min.js         basename glob
        src/gen/*.py     path glob from the root
+       **/gen/*.py      path glob from any directory
 
 2. Inline comments on the flagged line or the line above:
        x = eval(cmd)  # pulse-ignore
@@ -75,24 +77,17 @@ def load_pulseignore(project_root: Optional[str]) -> list[str]:
 
 
 def is_ignored_path(rel_path: str, patterns: list[str]) -> bool:
-    path = rel_path.replace("\\", "/").removeprefix("./")
-    parts = path.split("/")
+    """The same rules as .gitignore: a pattern that matches a folder covers all that is in it."""
+    names = rel_path.replace("\\", "/").removeprefix("./").split("/")
+    paths = ["/".join(names[:n]) for n in range(1, len(names) + 1)]  # each folder, then the file itself
     for pat in patterns:
-        anchored = pat.startswith("/")
-        pat = pat.lstrip("/")
-        if pat.endswith("/"):  # directory
-            d = pat.rstrip("/")
-            if anchored or "/" in d:
-                if path.startswith(d + "/"):
-                    return True
-            elif any(fnmatch.fnmatch(seg, d) for seg in parts[:-1]):
-                return True
-        elif "/" in pat or anchored:
-            if fnmatch.fnmatch(path, pat):
-                return True
-        else:
-            if fnmatch.fnmatch(parts[-1], pat):
-                return True
+        folders_only = pat.endswith("/")
+        from_the_root = "/" in pat.rstrip("/")
+        pat = pat.strip("/")
+        candidates = (paths if from_the_root else names)[: -1 if folders_only else None]
+        forms = {pat, pat.replace("**/", "")}  # "**/" also stands for no folder at all
+        if any(fnmatch.fnmatch(c, form) for c in candidates for form in forms):
+            return True
     return False
 
 
