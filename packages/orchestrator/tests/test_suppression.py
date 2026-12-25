@@ -2,10 +2,12 @@
 
 import json
 
+import pytest
+
 from app.context.diff_parser import parse_diff
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.validation.suppression import (
-    apply_suppressions, filter_ignored_files, fingerprint, is_ignored_path,
+    apply_suppressions, filter_ignored_files, fingerprint, is_ignored_path, load_pulseignore,
 )
 
 DIFF = (
@@ -71,3 +73,10 @@ def test_feedback_fingerprint_survives_line_moves(tmp_path):
     out, n = apply_suppressions(results, None, None, feedback_file=fb)
     assert n == 2
     assert [f.line for f in out[0].findings] == [7]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_pulseignore_written_by_windows_tools(tmp_path, encoding):
+    """`echo dist/ > .pulseignore` in Windows PowerShell writes UTF-16; the whole review failed on it."""
+    (tmp_path / ".pulseignore").write_bytes("dist/\n# comment\nsecret.py\n".encode(encoding))
+    assert load_pulseignore(str(tmp_path)) == ["dist/", "secret.py"]

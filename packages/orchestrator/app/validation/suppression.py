@@ -32,6 +32,7 @@ from typing import Optional
 
 from app.context.diff_parser import ParsedDiff
 from app.models.agent_models import AgentResult, Finding
+from app.utils.files import read_text
 from app.utils.logger import setup_logger
 from app.validation.secret_scrub import scrub_evidence
 
@@ -67,7 +68,7 @@ def load_pulseignore(project_root: Optional[str]) -> list[str]:
     if not path.is_file():
         return []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = read_text(path).splitlines()
     except OSError:
         return []
     return [l.strip() for l in lines if l.strip() and not l.strip().startswith("#")]
