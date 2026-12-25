@@ -29,7 +29,7 @@ class OnlyFromTheDashboard:
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] == "http" and scope["path"].startswith("/api/"):
+        if scope["type"] == "http" and scope["path"].startswith(("/api/", "/webhook/")):
             headers = dict(scope["headers"])
             origin = headers.get(b"origin", b"").decode("latin-1")
             own = f"://{headers.get(b'host', b'').decode('latin-1')}"  # the server's own page, /docs

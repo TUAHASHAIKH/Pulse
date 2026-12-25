@@ -21,6 +21,7 @@ def settings_file(tmp_path, monkeypatch):
     ("POST", "/api/review/full", None),
     ("POST", "/api/fix/apply-all", b'{"review_id": "x", "dry_run": false}'),
     ("GET", "/api/settings", None),
+    ("POST", "/webhook/github", b"{}"),
 ])
 def test_another_website_is_refused(method, path, body, settings_file, monkeypatch):
     monkeypatch.setattr(main.state_tracker, "get_files_needing_scan", lambda *a, **k: pytest.fail("the audit started"))

@@ -53,5 +53,5 @@ def verify_github_signature(
         digestmod=hashlib.sha256,
     ).hexdigest()
 
-    # Timing-safe comparison
-    return hmac.compare_digest(computed_hmac, expected_signature)
+    # Timing-safe comparison, as bytes: it refuses text with characters outside ASCII
+    return hmac.compare_digest(computed_hmac.encode(), expected_signature.encode("utf-8", "surrogateescape"))

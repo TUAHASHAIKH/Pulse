@@ -79,3 +79,7 @@ class TestVerifyGithubSignature:
         assert verify_github_signature(payload_b, sig_b, self.SECRET) is True
         # Cross-check: wrong payload with wrong signature should fail
         assert verify_github_signature(payload_a, sig_b, self.SECRET) is False
+
+    def test_signature_with_odd_characters(self):
+        """An invalid signature, not a server error."""
+        assert verify_github_signature(self.PAYLOAD, "sha256=é", self.SECRET) is False
