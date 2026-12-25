@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { catchUp, isRunning } from "../src/lib/review";
+import { agentStatesOf, catchUp, eventsOf, isRunning } from "../src/lib/review";
 import type { PulseEvent } from "../src/lib/socket";
 
 let clock = 1000;
@@ -45,5 +45,26 @@ describe("a page that connects", () => {
   test("with nothing to catch up on changes nothing", () => {
     const events = live("a", "review_started", "review_completed");
     assert.equal(catchUp(events, [], Date.now()), events);
+  });
+});
+
+describe("what the agents are doing", () => {
+  const states = (events: PulseEvent[], id: string) => Object.fromEntries([...agentStatesOf(eventsOf(events, id))].map(([name, s]) => [name, s.status]));
+
+  test("starts afresh with every review", () => {
+    const first = live("a", "review_started", ["agent_started", { agent: "security" }], ["agent_completed", { agent: "security", status: "error" }], "review_completed");
+    const second = live("b", "review_started", ["agent_started", { agent: "performance" }]);
+    assert.deepEqual(states([...second, ...first], "b"), { performance: "running" });
+    assert.deepEqual(states(first, "a"), { security: "error" });
+  });
+
+  test("is not mixed up with another review at the same time", () => {
+    const mine = live("a", "review_started", ["agent_started", { agent: "security" }]);
+    const pullRequest = live("b", "review_started", ["agent_started", { agent: "security" }], ["agent_completed", { agent: "security" }]);
+    assert.deepEqual(states([...pullRequest, ...mine], "a"), { security: "running" });
+  });
+
+  test("stops with the review", () => {
+    assert.deepEqual(states(live("a", "review_started", ["agent_started", { agent: "security" }], "review_cancelled"), "a"), { security: "idle" });
   });
 });

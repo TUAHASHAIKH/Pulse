@@ -1,6 +1,6 @@
 /** What the live events say about a review. Without React, so that it can be tested. */
 
-import type { PulseEvent } from "./socket";
+import type { AgentRuntimeState, PulseEvent } from "./socket";
 
 /** An event as the orchestrator remembers it for a page that connects later. */
 export interface EarlierEvent {
@@ -39,4 +39,60 @@ export function catchUp(events: PulseEvent[], earlier: EarlierEvent[], now: numb
 
   const replayed = earlier.map((e, i): PulseEvent => ({ ...e, id: `${e.payload.review_id}-${i}`, timestamp: e.timestamp * 1000 }));
   return [...known, ...replayed, ...ended].sort((a, b) => b.timestamp - a.timestamp); // newest first
+}
+
+/** What happened in this review since it, or its current batch, started. Newest first, like `events`. */
+export function eventsOf(events: PulseEvent[], reviewId: string): PulseEvent[] {
+  const own = events.filter((e) => (e.payload.review_id ?? reviewId) === reviewId);
+  const start = own.findIndex((e) => e.type === "review_started");
+  return own.slice(0, start + 1);
+}
+
+/** What each agent is doing, from the events of one review. */
+export function agentStatesOf(events: PulseEvent[]): Map<string, AgentRuntimeState> {
+  const states = new Map<string, AgentRuntimeState>();
+
+  for (const event of [...events].reverse()) { // oldest first
+    if (event.type === "agent_started" || event.type === "repair_started") {
+      const agentId =
+        event.payload?.agent ||
+        (event.type === "repair_started" ? "repair" : "");
+      if (agentId) {
+        states.set(agentId, {
+          agentId,
+          status: "running",
+          startedAt: event.timestamp,
+        });
+      }
+    }
+
+    if (
+      event.type === "agent_completed" ||
+      event.type === "repair_succeeded" ||
+      event.type === "repair_failed"
+    ) {
+      const agentId = event.payload?.agent || "repair";
+      const existing = states.get(agentId);
+      states.set(agentId, {
+        agentId,
+        status:
+          event.type === "repair_failed" || event.payload?.status === "error"
+            ? "error"
+            : "completed",
+        startedAt: existing?.startedAt,
+        completedAt: event.timestamp,
+        duration: event.payload?.duration ?? existing?.duration,
+        findingsCount: event.payload?.findings_count ?? 0,
+        error: event.payload?.error,
+        summary: event.payload?.summary || event.payload?.explanation,
+      });
+    }
+
+    if (event.type === "review_cancelled" || event.type === "review_failed") {
+      for (const [id, st] of states) {
+        if (st.status === "running") states.set(id, { ...st, status: "idle", summary: "cancelled" });
+      }
+    }
+  }
+  return states;
 }

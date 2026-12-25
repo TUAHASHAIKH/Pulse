@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo, useCallback } from "react";
 import { io, Socket } from "socket.io-client";
 import type { AgentStatus } from "./agents";
 import { getOrchestratorUrl } from "./config";
-import { catchUp, isRunning, type EarlierEvent } from "./review";
+import { agentStatesOf, catchUp, eventsOf, isRunning, type EarlierEvent } from "./review";
 
 /* ─── Types ─── */
 
@@ -218,59 +218,6 @@ export function usePulseSocket() {
   }, []);
 
   const clearEvents = useCallback(() => setEvents([]), []);
-
-  /* ─── Derived: Agent States ─── */
-  const agentStates = useMemo((): Map<string, AgentRuntimeState> => {
-    const states = new Map<string, AgentRuntimeState>();
-
-    // Walk events in chronological order (oldest first)
-    const chronological = [...events].reverse();
-
-    for (const event of chronological) {
-      if (event.type === "agent_started" || event.type === "repair_started") {
-        const agentId =
-          event.payload?.agent ||
-          (event.type === "repair_started" ? "repair" : "");
-        if (agentId) {
-          states.set(agentId, {
-            agentId,
-            status: "running",
-            startedAt: event.timestamp,
-          });
-        }
-      }
-
-      if (
-        event.type === "agent_completed" ||
-        event.type === "repair_succeeded" ||
-        event.type === "repair_failed"
-      ) {
-        const agentId = event.payload?.agent || "repair";
-        const existing = states.get(agentId);
-        states.set(agentId, {
-          agentId,
-          status:
-            event.type === "repair_failed" || event.payload?.status === "error"
-              ? "error"
-              : "completed",
-          startedAt: existing?.startedAt,
-          completedAt: event.timestamp,
-          duration: event.payload?.duration ?? existing?.duration,
-          findingsCount: event.payload?.findings_count ?? 0,
-          error: event.payload?.error,
-          summary: event.payload?.summary || event.payload?.explanation,
-        });
-      }
-
-      if (event.type === "review_cancelled" || event.type === "review_failed") {
-        for (const [id, st] of states) {
-          if (st.status === "running") states.set(id, { ...st, status: "idle", summary: "cancelled" });
-        }
-      }
-    }
-
-    return states;
-  }, [events]);
 
   /* ─── Saved reviews (.pulse/history) ─── */
   const [savedReviews, setSavedReviews] = useState<ReviewSummary[]>([]);
@@ -505,21 +452,21 @@ export function usePulseSocket() {
     const running = new Set<number>();
     for (const e of [...events].reverse()) {
       const i = e.payload?.finding_index;
-      if (typeof i !== "number") continue;
+      if (typeof i !== "number" || e.payload.review_id !== currentReviewId) continue;
       const all: number[] = e.payload?.finding_indices?.length ? e.payload.finding_indices : [i];
       if (e.type === "repair_started") all.forEach((n) => running.add(n));
       if (e.type === "repair_succeeded" || e.type === "repair_failed" || e.type === "repair_skipped" || e.type === "repair_completed") all.forEach((n) => running.delete(n));
       if (e.type === "review_cancelled" || e.type === "review_failed") running.clear();
     }
     return running;
-  }, [events]);
+  }, [events, currentReviewId]);
 
   /* ─── Derived: events of the current (latest) review only ─── */
   const currentEvents = useMemo((): PulseEvent[] => {
-    if (showingSaved) return [];
-    const idx = events.findIndex((e) => e.type === "review_started");
-    return idx === -1 ? [] : events.slice(0, idx + 1);
-  }, [events, showingSaved]);
+    return showingSaved ? [] : eventsOf(events, currentReviewId);
+  }, [events, showingSaved, currentReviewId]);
+
+  const agentStates = useMemo(() => agentStatesOf(currentEvents), [currentEvents]);
 
   const staticAnalysis = useMemo((): StaticAnalysisSummary | null => {
     const e = currentEvents.find((ev) => ev.type === "static_analysis_completed");
