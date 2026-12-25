@@ -10,6 +10,8 @@ Each agent's findings are formatted the same way — consistent
 experience regardless of which agent produced them.
 """
 
+import re
+
 from app.models.agent_models import AgentResult, Finding, Severity, RepairResult
 
 
@@ -25,6 +27,20 @@ SEVERITY_LABELS = {
     Severity.WARNING: "Warning",
     Severity.INFO: "Info",
 }
+
+
+def code_block(code: str, language: str = "") -> str:
+    """A Markdown block whose fence is longer than any fence inside the code."""
+    longest = max((len(run) for run in re.findall(r"`{3,}", code)), default=2)
+    fence = "`" * (longest + 1)
+    return f"{fence}{language}\n{code.rstrip()}\n{fence}"
+
+
+def plain(text: str) -> str:
+    """Text from an agent, shown as it is: no HTML, and "@name" notifies nobody. `Code` stays untouched."""
+    parts = re.split(r"(`[^`]+`)", text)
+    parts[::2] = [p.replace("<", "&lt;").replace("@", "@\u200b") for p in parts[::2]]
+    return "".join(parts)
 
 
 def format_as_github_comment(
@@ -111,7 +127,7 @@ def _format_failed_agents(failed: list[AgentResult]) -> str:
     lines = ["⚠️ **This review is not complete.** The code was not checked by:\n"]
     for r in failed:
         reason = (r.error or "").strip().splitlines()[0][:200]
-        lines.append(f"- {r.agent_name.replace('_', ' ').title()} Agent did not finish: {reason}")
+        lines.append(f"- {r.agent_name.replace('_', ' ').title()} Agent did not finish: {plain(reason)}")
     return "\n".join([*lines, ""])
 
 
@@ -121,19 +137,17 @@ def _format_finding(finding: Finding) -> str:
     label = SEVERITY_LABELS.get(finding.severity, "Unknown")
 
     lines = []
-    lines.append(f"#### {icon} {label}: {finding.title}")
+    lines.append(f"#### {icon} {label}: {plain(finding.title)}")
     lines.append(f"**File:** `{finding.file}` (line {finding.line})")
     lines.append("")
-    lines.append(f"**Issue:** {finding.explanation}")
+    lines.append(f"**Issue:** {plain(finding.explanation)}")
     lines.append("")
 
     if finding.suggested_fix:
         lines.append("<details>")
         lines.append("<summary>💡 Suggested Fix</summary>")
         lines.append("")
-        lines.append("```")
-        lines.append(finding.suggested_fix)
-        lines.append("```")
+        lines.append(code_block(finding.suggested_fix))
         lines.append("</details>")
         lines.append("")
 
@@ -174,18 +188,16 @@ def _format_repair_section(repair_results: list[RepairResult]) -> str:
         if repairs:
             lines.append(f"**{len(repairs)} {title}:**\n")
         for repair in repairs:
-            lines.append(f"#### {icon} Fix: {repair.finding_title}")
+            lines.append(f"#### {icon} Fix: {plain(repair.finding_title)}")
             lines.append(f"**File:** `{repair.finding_file}`")
-            lines.append(f"**Explanation:** {repair.explanation}")
+            lines.append(f"**Explanation:** {plain(repair.explanation)}")
             lines.append(f"**Confidence:** {repair.confidence:.0%}")
             lines.append(f"**Attempts:** {repair.attempts_taken}\n")
 
             if repair.patch:
                 lines.append("<details>")
                 lines.append("<summary>📋 View Patch</summary>\n")
-                lines.append("```diff")
-                lines.append(repair.patch)
-                lines.append("```\n")
+                lines.append(code_block(repair.patch, "diff") + "\n")
                 lines.append("</details>\n")
 
             lines.append("---\n")
@@ -198,7 +210,7 @@ def _format_repair_section(repair_results: list[RepairResult]) -> str:
             lines.append(f"\n**{len(repairs)} {title}:**\n")
         for repair in repairs:
             reason = " ".join((repair.error or "Unknown error").split())  # one line, or the list breaks
-            lines.append(f"- {icon} {repair.finding_title} ({repair.finding_file}): {reason[:300]}")
+            lines.append(f"- {icon} {plain(repair.finding_title)} ({repair.finding_file}): {plain(reason[:300])}")
 
     return "\n".join(lines)
 

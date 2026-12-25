@@ -17,6 +17,7 @@ import base64
 from pathlib import Path
 from typing import Optional
 
+from app.agents.formatter import code_block, plain
 from app.models.agent_models import FixApplicationResponse
 from app.integrations.github_client import github_client
 from app.utils.logger import setup_logger
@@ -379,11 +380,11 @@ async def post_as_pr_comment(
     # Format the comment
     comment_body = (
         f"## 🔧 Pulse Repair Agent — Suggested Fix\n\n"
-        f"**Finding:** {finding_title}\n\n"
-        f"**Explanation:** {explanation}\n\n"
+        f"**Finding:** {plain(finding_title)}\n\n"
+        f"**Explanation:** {plain(explanation)}\n\n"
         f"<details>\n"
         f"<summary>📋 View Patch</summary>\n\n"
-        f"```diff\n{patch}\n```\n\n"
+        f"{code_block(patch, 'diff')}\n\n"
         f"</details>\n\n"
         f"---\n"
         f"*To apply this fix locally, run:*\n"

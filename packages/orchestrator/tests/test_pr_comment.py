@@ -47,3 +47,19 @@ def test_a_failed_fix_stays_on_one_line():
     body = format_as_github_comment([AgentResult(agent_name="security", findings=[finding()])], [fix])
     line = next(l for l in body.splitlines() if l.startswith("- ❌"))
     assert "# Traceback" in line and len(line) < 400
+
+
+def test_code_with_backticks_stays_inside_its_block():
+    fix = repair(RepairStatus.SUCCEEDED, patch="--- a/R.md\n+++ b/R.md\n@@ -1 +1 @@\n-```js\n+```ts\n")
+    body = format_as_github_comment([AgentResult(agent_name="security", findings=[finding(suggested_fix="```\ncode\n```")])], [fix])
+    assert "````\n```\ncode\n```\n````" in body
+    assert "````diff\n" in body and "+```ts\n````" in body
+
+
+def test_words_from_the_code_are_shown_and_notify_nobody():
+    """`@property` in a comment notifies the GitHub user "property", and an <input> tag disappears."""
+    body = format_as_github_comment([AgentResult(agent_name="security", findings=[
+        finding(title="Missing @property", explanation="The <input> is read by @app.route, see `<b> @here`")
+    ])])
+    assert "@property" not in body and "@app" not in body
+    assert "&lt;input>" in body and "`<b> @here`" in body
