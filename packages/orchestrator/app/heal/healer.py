@@ -18,7 +18,7 @@ from app.sandbox.docker_runner import docker_runner
 from app.sandbox.test_plan import plan_tests
 from app.sandbox.test_verdict import shows
 from app.sentinel.models import Incident
-from app.utils.files import write_atomic
+from app.utils.files import load_json, write_atomic
 from app.validation.secret_scrub import is_scrubbed, scrub_log
 
 
@@ -47,15 +47,22 @@ class Repair(BaseModel):
 # ─── Which incident ───
 
 
-def _incidents(project: Path) -> dict[str, Incident]:
-    found: dict[str, Incident] = {}
-    for path in sorted((project / ".pulse" / "incidents").glob("inc-*.json")):
-        try:
-            incident = Incident(**json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            continue
-        found[incident.id] = incident
-    return found
+def incident_files(project: Path) -> list[Path]:
+    """Newest first: the names begin with the time."""
+    return sorted((project / ".pulse" / "incidents").glob("inc-*.json"), reverse=True)
+
+
+def read_incident(path: Path) -> Optional[Incident]:
+    data = load_json(path)
+    try:
+        return Incident(**data) if data else None
+    except (TypeError, ValueError):
+        return None
+
+
+def find_incident(project: Path, incident_id: str) -> Optional[Incident]:
+    """By the names that exist, so never a path from a request."""
+    return next((read_incident(p) for p in incident_files(project) if p.stem == incident_id), None)
 
 
 def why_not(incident: Incident) -> str:
@@ -70,18 +77,19 @@ def why_not(incident: Incident) -> str:
 
 
 def choose(project: Path, wanted: Optional[str]) -> Incident:
-    incidents = _incidents(project)
     if wanted:
-        incident = incidents.get(wanted.removesuffix(".json"))
+        incident = find_incident(project, wanted.removesuffix(".json"))
         if incident is None:
             raise HealError(f"There is no incident {wanted} in {project / '.pulse' / 'incidents'}.")
         if why_not(incident):
             raise HealError(why_not(incident))
         return incident
-    for incident in reversed(incidents.values()):  # ids begin with the time
-        if not why_not(incident) and not _repair_file(project, incident.id).exists():
+    files = incident_files(project)
+    for path in files:
+        incident = read_incident(path)
+        if incident and not why_not(incident) and not _repair_file(project, incident.id).exists():
             return incident
-    if not incidents:
+    if not files:
         raise HealError("There are no incidents yet. `pulse guard` saves one when an app breaks.")
     raise HealError("No incident is waiting for a code fix. Name one to repair it again: pulse heal <incident>")
 
