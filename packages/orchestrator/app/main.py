@@ -76,6 +76,8 @@ async def lifespan(app: FastAPI):
     logger.info("  🫀 PULSE ORCHESTRATOR starting up")
     logger.info("=" * 60)
     logger.info(f"  Config loaded:    {settings.config_source}")
+    if settings.config_problem:
+        logger.error(f"  {settings.config_problem}")
     logger.info(f"  Port:             {settings.orchestrator_port}")
     logger.info(f"  Log level:        {settings.log_level}")
     logger.info(f"  Dashboard CORS:   {settings.dashboard_origin}")

@@ -204,6 +204,9 @@ def test_a_key_from_an_env_file_is_not_used(monkeypatch):
     monkeypatch.setattr(settings, "llm_api_key", "from-a-dotenv-file")
     with pytest.raises(HealError, match="your own key"):
         command.require_own_key()
+    monkeypatch.setattr(settings, "config_problem", "config.json has a mistake in line 3")
+    with pytest.raises(HealError, match="line 3"):
+        command.require_own_key()
 
 
 def test_the_provider_of_an_env_file_is_not_mixed_with_the_owners_key(monkeypatch):

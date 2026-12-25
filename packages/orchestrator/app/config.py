@@ -16,12 +16,14 @@ everything through a friendly interactive wizard.
 import json
 import os
 from pathlib import Path
+from typing import Optional
+
+from pydantic import Field
+from pydantic_settings import BaseSettings
+
+from app.utils.files import read_text
 
 _PACKAGE_ENV = Path(__file__).resolve().parent.parent / ".env"
-from typing import Any, Optional
-
-from pydantic_settings import BaseSettings
-from pydantic import Field
 
 
 def _find_pulse_config() -> Optional[dict]:
@@ -33,25 +35,27 @@ def _find_pulse_config() -> Optional[dict]:
     hit the filesystem root.
 
     Returns:
-        The parsed config dict, or None if no config file was found.
+        The parsed config dict, or None if no config file was found. If the
+        file can't be used, `_problem` says why.
     """
     start_dir = os.environ.get("PULSE_PROJECT_ROOT")
     current = Path(start_dir).resolve() if start_dir else Path.cwd()
 
     # Walk up the directory tree
     for directory in [current, *current.parents]:
-        config_path = directory / ".pulse" / "config.json"
-        if config_path.is_file():
+        path = directory / ".pulse" / "config.json"
+        if path.is_file():
+            config, problem = {}, ""
             try:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    config = json.load(f)
-                # Store where we found it, so other modules can reference it
-                config["_config_path"] = str(config_path)
-                config["_project_root"] = str(directory)
-                return config
-            except (json.JSONDecodeError, OSError):
-                # Malformed or unreadable config — skip it
-                return None
+                config = json.loads(read_text(path))
+            except OSError as e:
+                problem = f"{path} can't be read: {e.strerror}"
+            except json.JSONDecodeError as e:
+                problem = f"{path} has a mistake in line {e.lineno}: {e.msg}"
+            if not isinstance(config, dict):
+                config, problem = {}, f"{path} has a mistake: it must hold {{...}}"
+            # where it was found, so other modules can reference it
+            return {**config, "_config_path": str(path), "_project_root": str(directory), "_problem": problem}
 
     return None
 
@@ -91,15 +95,13 @@ def _merge_pulse_config_into_env(pulse_config: dict) -> None:
     }
 
     for config_key, env_var in KEY_MAP.items():
-        if config_key in pulse_config and env_var not in os.environ:
-            os.environ[env_var] = str(pulse_config[config_key])
+        if pulse_config.get(config_key) is not None:
+            os.environ.setdefault(env_var, str(pulse_config[config_key]))
 
-
-# ─── Load .pulse/config.json (if it exists) before Settings reads env ───
-
-_pulse_config = _find_pulse_config()
-if _pulse_config:
-    _merge_pulse_config_into_env(_pulse_config)
+    # The key, provider and model belong together: a .env file must not fill the gaps.
+    if pulse_config.get("llm_api_key") or pulse_config["_problem"]:
+        for env_var, default in (("LLM_API_KEY", ""), ("LLM_PROVIDER", "anthropic"), ("LLM_MODEL", "")):
+            os.environ.setdefault(env_var, default)
 
 
 class Settings(BaseSettings):
@@ -170,6 +172,10 @@ class Settings(BaseSettings):
         default="defaults",
         description="Where the config was loaded from (for logging)"
     )
+    config_problem: str = Field(
+        default="",
+        description="Why .pulse/config.json can't be used"
+    )
 
     # The orchestrator's own .env (packages/orchestrator/.env), then one in the
     # current folder, which wins. Reading only ".env" meant starting the
@@ -178,20 +184,28 @@ class Settings(BaseSettings):
         "env_file": (str(_PACKAGE_ENV), ".env"),
         "env_file_encoding": "utf-8",
         "case_sensitive": False,
+        "extra": "ignore",  # a project's own .env holds other things too
     }
+
+
+def load_settings_from(pulse_config: Optional[dict], **options) -> Settings:
+    if pulse_config:
+        _merge_pulse_config_into_env(pulse_config)
+    settings = Settings(**options)
+    if pulse_config:
+        settings.config_source = f".pulse/config.json ({pulse_config['_project_root']})"
+        settings.config_problem = pulse_config["_problem"]
+    elif os.path.exists(".env") or _PACKAGE_ENV.exists():
+        settings.config_source = ".env file"
+    else:
+        settings.config_source = "defaults + environment variables"
+    return settings
 
 
 # ─── Build the singleton ───
 
-settings = Settings()
-
-# Tag the config source for the startup banner
-if _pulse_config:
-    settings.config_source = f".pulse/config.json ({_pulse_config.get('_project_root', 'unknown')})"
-elif os.path.exists(".env") or _PACKAGE_ENV.exists():
-    settings.config_source = ".env file"
-else:
-    settings.config_source = "defaults + environment variables"
+_pulse_config = _find_pulse_config()
+settings = load_settings_from(_pulse_config)
 
 
 def get_pulse_config_path() -> Optional[str]:

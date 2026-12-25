@@ -252,10 +252,10 @@ class LLMClient:
             a `truncated` flag
         """
         if not settings.llm_api_key:
-            raise RuntimeError(
+            raise RuntimeError(settings.config_problem or (
                 "LLM_API_KEY is not configured. "
                 "Run `pulse init` or set it in your .env file."
-            )
+            ))
 
         provider = settings.llm_provider.lower()
         model = self.resolve_model(provider, model)

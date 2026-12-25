@@ -37,10 +37,12 @@ class GitHubError(Exception):
 
 def own_token() -> str:
     """Only a token the owner set for this project, never one from a .env file."""
-    import app.config  # noqa: F401  copies .pulse/config.json into the environment
+    from app.config import settings  # also copies .pulse/config.json into the environment
     token = os.environ.get("GITHUB_TOKEN", "").strip()
     if not token:
-        raise GitHubError("No GitHub token is set. Put your own in the GITHUB_TOKEN environment variable, or run `pulse init`.")
+        raise GitHubError(settings.config_problem or (
+            "No GitHub token is set. Put your own in the GITHUB_TOKEN environment variable, or run `pulse init`."
+        ))
     return token
 
 
