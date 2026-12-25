@@ -293,6 +293,7 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
 
     # ── Step 3: Post PR comment (only for GitHub PRs) ──
     posted_comment = False
+    comment_problem = ""
     if (
         request.source == ReviewSource.GITHUB_PR
         and request.repo
@@ -310,6 +311,7 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
             )
         except Exception as e:
             logger.error(f"Failed to post PR comment: {e}")
+            comment_problem = str(e)
 
     # ── Step 4: Build the summary message ──
     total_findings = sum(len(r.findings) for r in results)
@@ -319,6 +321,8 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
         message += f", {total_repairs} fix(es) available"
     if posted_comment:
         message += ". Comment posted on PR."
+    if comment_problem:
+        message += f". The comment could not be posted on the pull request: {comment_problem}"
 
     # ── Step 5: Store the review for fixes later on ──
     # Before the event: the dashboard reads the saved reviews when it gets it.

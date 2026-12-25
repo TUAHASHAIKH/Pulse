@@ -253,6 +253,27 @@ def test_pull_request_review_fetches_the_diff_and_posts_one_comment(monkeypatch)
         assert text in body
 
 
+def test_a_comment_that_github_refuses_is_mentioned(monkeypatch):
+    """Only the log said so: the review looked complete, and nothing was on the pull request."""
+    _fake_llm(monkeypatch)
+
+    async def diff(repo, number):
+        return DIFF
+
+    async def files(repo, number):
+        return [{"filename": "src/users.js"}]
+
+    async def refused(repo, number, body):
+        raise RuntimeError("403 Forbidden")
+
+    for name, fake in {"fetch_pr_diff": diff, "fetch_pr_files": files, "post_pr_comment": refused}.items():
+        monkeypatch.setattr(review_runner.github_client, name, fake)
+    r = asyncio.run(review_runner.run_review(
+        ReviewRequest(diff="", repo="acme/shop", pr_number=7, source=ReviewSource.GITHUB_PR)))
+    assert r.status == "completed" and not r.posted_comment
+    assert "could not be posted" in r.message and "403 Forbidden" in r.message
+
+
 def _record_events(monkeypatch):
     events = []
 
