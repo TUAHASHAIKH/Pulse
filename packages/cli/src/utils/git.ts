@@ -80,6 +80,28 @@ export async function lastCommit(root: string): Promise<string> {
   return diff(root, EMPTY_TREE, "HEAD");
 }
 
+/**
+ * Everything a push publishes: all commits that no remote has yet, not only the
+ * last one. `refs` is what git tells its pre-push hook, one line per branch:
+ * <name here> <commit here> <name there> <commit there now>, zeros for none.
+ */
+export async function pushedChanges(root: string, refs = "HEAD HEAD"): Promise<string> {
+  const known: string[] = [];
+  let changes = "";
+  for (const line of refs.split("\n")) {
+    const [, commit, , there] = line.trim().split(/\s+/);
+    if (!commit || /^0+$/.test(commit)) continue; // no line, or a branch that is deleted there
+    if (there && (await exists(root, there))) known.push(there);
+
+    const fresh = (await git(root, "rev-list", "--topo-order", commit, "--not", "--remotes", ...known)).trim();
+    if (!fresh) continue;
+    const before = `${fresh.split("\n").at(-1)}^`;
+    changes += await diff(root, (await exists(root, before)) ? before : EMPTY_TREE, commit);
+    known.push(commit); // a tag for the same commit adds nothing
+  }
+  return changes;
+}
+
 /** CI systems often fetch the last commit only. A hint for that case, or nothing. */
 async function shortClone(root: string): Promise<string> {
   const short = (await git(root, "rev-parse", "--is-shallow-repository")).trim() === "true";

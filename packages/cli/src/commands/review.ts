@@ -33,7 +33,7 @@ import {
   PULSE_RED,
 } from "../utils/ui.js";
 import { postJson, type Review } from "../utils/api.js";
-import { gitRoot, localChanges, newFiles } from "../utils/git.js";
+import { gitRoot, localChanges, newFiles, pushedChanges } from "../utils/git.js";
 import { showReview } from "../utils/results.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import {
@@ -211,9 +211,9 @@ function notIncluded(files: string[]): string {
 /**
  * Handles the `pulse review --push` flow:
  *   1. Read settings — exit 0 if auto_review_push is disabled
- *   2. Auto-start orchestrator + dashboard if not already running
- *   3. Open dashboard in browser
- *   4. Get the diff being pushed
+ *   2. Get what is being pushed — exit 0 if nothing is new
+ *   3. Auto-start orchestrator + dashboard if not already running
+ *   4. Open dashboard in browser
  *   5. Send to orchestrator for review
  *   6. Print summary in terminal
  *   7. Ask "Continue pushing? [Y/n]" (if block_push is enabled)
@@ -223,7 +223,7 @@ async function handlePushReview(
   dashboardPort: number,
   baseUrl: string
 ): Promise<void> {
-  const projectRoot = process.cwd();
+  const projectRoot = await gitRoot().catch(() => process.cwd());
 
   // ── Step 1: Read settings ──
   const settings = await readPulseSettings(projectRoot);
@@ -235,7 +235,22 @@ async function handlePushReview(
 
   printCompactBanner("Pre-Push Review");
 
-  // ── Step 2: Check if orchestrator is already running ──
+  // ── Step 2: Get what is being pushed. Without anything new, nothing has to start ──
+  let diff: string;
+  try {
+    diff = await pushedChanges(projectRoot, process.env.PULSE_PUSHED_REFS);
+  } catch (err) {
+    printWarning(`Could not get the changes from git: ${(err as Error).message}`);
+    printWarning("Push will proceed without review.");
+    process.exit(0);
+  }
+  if (!diff.trim()) {
+    printInfo("Nothing new to review");
+    process.exit(0);
+  }
+  printInfo(`Reviewing what this push publishes (${diff.split("\n").length} lines)`);
+
+  // ── Step 3: Check if orchestrator is already running ──
   let weSpawnedIt = false;
   const isRunning = await isOrchestratorRunning(baseUrl);
 
@@ -259,7 +274,7 @@ async function handlePushReview(
     }
   }
 
-  // ── Step 3: Open dashboard in browser ──
+  // ── Step 4: Open dashboard in browser ──
   try {
     await openBrowser(dashboardUrl(dashboardPort, orchestratorPort));
     printInfo("Dashboard opened in browser");
@@ -267,32 +282,13 @@ async function handlePushReview(
     printInfo(`Dashboard available at ${dashboardUrl(dashboardPort, orchestratorPort)}`);
   }
 
-  // ── Step 3.5: Wait for dashboard WebSocket to connect ──
+  // ── Step 4.5: Wait for dashboard WebSocket to connect ──
   // This ensures the dashboard is ready to receive the real-time events
   // so the user sees the animations and all findings from the start.
   const waitSpinner = createSpinner("Waiting for dashboard to connect...");
   waitSpinner.start();
   await new Promise(r => setTimeout(r, 4000));
   waitSpinner.succeed("Dashboard ready");
-
-  // ── Step 4: Get the diff being pushed ──
-  const diffSpinner = createSpinner("Getting diff...");
-  diffSpinner.start();
-
-  let diff: string;
-  try {
-    diff = await getPushDiff();
-    if (!diff.trim()) {
-      diffSpinner.succeed("No changes to review");
-      process.exit(0);
-    }
-    const lineCount = diff.split("\n").length;
-    diffSpinner.succeed(`Got diff (${lineCount} lines)`);
-  } catch {
-    diffSpinner.fail("Failed to get git diff");
-    printWarning("Push will proceed without review.");
-    process.exit(0);
-  }
 
   // ── Step 5: Send to orchestrator ──
   const reviewSpinner = createSpinner("Running review...");
@@ -425,42 +421,6 @@ async function isOrchestratorRunning(baseUrl: string): Promise<boolean> {
     return res.ok;
   } catch {
     return false;
-  }
-}
-
-/**
- * Get the diff of commits being pushed (compared to the remote).
- */
-async function getPushDiff(): Promise<string> {
-  // Get the current branch name
-  const { stdout: branch } = await execAsync("git rev-parse --abbrev-ref HEAD", {
-    maxBuffer: 1024 * 1024,
-  });
-  const currentBranch = branch.trim();
-
-  // Try to get diff against the remote tracking branch
-  try {
-    const { stdout: diff } = await execAsync(
-      `git diff origin/${currentBranch}...HEAD`,
-      { maxBuffer: 1024 * 1024 * 10 }
-    );
-    if (diff.trim()) return diff;
-  } catch {
-    // Remote branch might not exist yet (first push)
-  }
-
-  // Fallback: diff of the last commit
-  try {
-    const { stdout: diff } = await execAsync("git diff HEAD~1...HEAD", {
-      maxBuffer: 1024 * 1024 * 10,
-    });
-    return diff;
-  } catch {
-    // Only one commit in repo — diff all files
-    const { stdout: diff } = await execAsync("git diff --cached HEAD", {
-      maxBuffer: 1024 * 1024 * 10,
-    });
-    return diff;
   }
 }
 
