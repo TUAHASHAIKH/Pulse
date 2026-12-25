@@ -32,6 +32,7 @@ import { guardCommand } from "./commands/guard.js";
 import { healCommand } from "./commands/heal.js";
 import { hooksCommand } from "./commands/hooks.js";
 import { cacheCommand } from "./commands/cache.js";
+import { printError, printInfo } from "./utils/ui.js";
 import { getCliVersion } from "./utils/version.js";
 
 const program = new Command();
@@ -180,4 +181,12 @@ program
 
 // ─── Parse & Run ───
 
-program.parse();
+program.parseAsync().catch((err: unknown) => {
+  if (err instanceof Error && err.name === "ExitPromptError") { // Ctrl+C at a question
+    console.log();
+    printInfo("Cancelled.");
+    process.exit(130);
+  }
+  printError(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});

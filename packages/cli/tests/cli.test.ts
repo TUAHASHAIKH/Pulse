@@ -7,7 +7,6 @@ import { describe, test } from "node:test";
 import { newFolder, pulse, write } from "./helpers.js";
 
 describe("the command itself", { concurrency: 4 }, () => {
-
   test("something that never answers doesn't hold up pulse status", { timeout: 60_000 }, async () => {
     const silent = createServer(() => {});
     await new Promise<void>((ready) => silent.listen(0, "127.0.0.1", ready));
@@ -15,5 +14,21 @@ describe("the command itself", { concurrency: 4 }, () => {
     const { out } = await pulse(["status", "--port", port, "--dashboard-port", port], newFolder());
     silent.close();
     assert.equal(out.match(/OFFLINE/g)?.length, 2, out);
+  });
+
+  test("leaving a question is not an error with a stack trace", async () => {
+    const folder = newFolder();
+    const { out } = await pulse(["init"], folder); // there is no terminal to answer in
+    assert.match(out, /Cancelled/);
+    assert.doesNotMatch(out, /ExitPromptError|at file:/);
+    assert.equal(existsSync(join(folder, ".pulse")), false);
+  });
+
+  test("a problem is one line, not a stack trace", async () => {
+    const folder = newFolder();
+    write(folder, { ".pulse/cache/llm": "a file where a folder should be" });
+    const { code, out } = await pulse(["cache", "status"], folder);
+    assert.equal(code, 1);
+    assert.doesNotMatch(out, /\n\s+at /);
   });
 });
