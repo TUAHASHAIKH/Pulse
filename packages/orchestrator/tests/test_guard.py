@@ -577,3 +577,73 @@ def test_guard_says_what_it_already_knows_about_a_release(tmp_path):
     assert "already recorded as good" in start()[2][0]  # after a restart of Guard
     guard.store.blame("shop", platform.state.release)
     assert "broke before" in start()[2][0]
+
+
+# ─── Guard's own trouble ───
+
+
+def test_one_odd_app_leaves_the_others_watched(tmp_path):
+    """An answer nobody expected about one app ended Guard for all of them."""
+    class TwoApps(FakePlatform):
+        def labelled_apps(self): return ["odd", "shop"]
+        def snapshot(self, app):
+            if app == "odd":
+                raise KeyError("State")
+            return self.state
+
+    platform, said = TwoApps(), []
+    guard = Guard(platform, Store(tmp_path), [], say=said.append)
+    platform.state = snap(health="unhealthy")
+    run(platform, guard, 30)
+    assert [i["app"] for i in saved(tmp_path / ".pulse" / "incidents")] == ["shop"]
+    assert len([s for s in said if "could not be checked" in s]) == 1  # said once, not every three seconds
+
+
+def test_an_unreachable_platform_is_still_noticed(tmp_path):
+    class Gone(FakePlatform):
+        def snapshot(self, app): raise PlatformUnavailable("no answer")
+
+    with pytest.raises(PlatformUnavailable):
+        Guard(Gone(), Store(tmp_path), [], say=lambda _: None).check_all()
+
+
+def test_a_full_disk_does_not_stop_the_protection(acting, monkeypatch):
+    start, _ = acting
+    platform, guard, done = start(restart_helps=True)
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(guard.store, "save", full)
+    monkeypatch.setattr(guard.store, "blame", full)
+    run(platform, guard, 60)
+    assert done == ["restart"] and guard.apps["shop"].incident.status == "healing"
+
+
+def test_an_action_that_breaks_unexpectedly_asks_for_a_person(acting, monkeypatch):
+    start, folder = acting
+    platform, guard, _ = start()
+
+    def broken(*_):
+        raise ValueError("Docker's answer was not JSON")
+
+    monkeypatch.setattr(guard.actions, "restart", broken)
+    run(platform, guard, 30)
+    [incident] = saved(folder)
+    assert incident["status"] == "needs_person" and not incident["actions"][0]["worked"]
+    assert "not JSON" in incident["actions"][0]["detail"]
+
+
+def test_an_app_that_lost_its_name_in_an_action_is_not_forgotten(acting, monkeypatch):
+    """A rollback that could not be undone leaves no container with the app's name."""
+    start, folder = acting
+    platform, guard, _ = start()
+
+    def lost(*_):
+        monkeypatch.setattr(platform, "labelled_apps", lambda: [])
+        raise ActionFailed("The app may be down, and could not be put back (x)")
+
+    monkeypatch.setattr(guard.actions, "restart", lost)
+    run(platform, guard, 30)
+    [incident] = saved(folder)
+    assert incident["status"] == "needs_person" and "may be down" in incident["timeline"][-1]["text"]

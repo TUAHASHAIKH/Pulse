@@ -101,8 +101,8 @@ class DockerActions:
         return "Restarted the app"
 
     def roll_back(self, instance: str, target: Release) -> str:
-        api = self._api()
         try:
+            api = self._api()
             info = api.inspect_container(instance)
             image = api.inspect_image(info["Image"])["Config"] or {}
             reference = self._reference(target)

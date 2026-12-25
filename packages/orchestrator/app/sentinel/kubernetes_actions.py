@@ -26,7 +26,7 @@ class KubernetesActions:
         try:
             deployment = json.loads(self._kubectl.call("get", "deployment", name, "-n", namespace, "-o", "json"))
             everything = json.loads(self._kubectl.call("get", "replicasets", "-n", namespace, "-o", "json"))["items"]
-        except KubectlError as e:
+        except (KubectlError, ValueError, KeyError) as e:  # also an answer that can't be read
             raise ActionFailed(f"Nothing was changed: {e}") from e
         sets = owned(everything, deployment["metadata"]["uid"])
         current = current_set(deployment, sets)

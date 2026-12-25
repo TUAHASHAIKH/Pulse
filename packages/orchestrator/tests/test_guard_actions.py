@@ -198,3 +198,15 @@ def test_rollback_on_real_docker(lab):
     connector.connect()
     watched = [n for n in connector.labelled_apps() if n.startswith(tag)]
     assert watched == [tag] and connector.snapshot(tag).release.restored
+
+
+def test_docker_that_can_not_be_reached_changes_nothing(monkeypatch):
+    import docker
+
+    def gone(**_):
+        raise RuntimeError("Docker is not running")
+
+    monkeypatch.setattr(docker, "from_env", gone)
+    for call in (lambda: DockerActions().roll_back("abc", OLD), lambda: DockerActions().restart("abc")):
+        with pytest.raises(ActionFailed, match="not running"):
+            call()

@@ -68,6 +68,7 @@ class _Watched:
         self.action: Optional[Future] = None  # an action that is still being carried out
         self.action_began = 0.0
         self.missing = False
+        self.trouble = ""  # what Guard last said about its own problems with this app
 
 
 class Guard:
@@ -107,8 +108,29 @@ class Guard:
                 wait = min(wait * 2, MAX_WAIT)
 
     def check_all(self) -> None:
-        for name in self.names or self.connector.labelled_apps():
-            self.check(self.apps.setdefault(name, _Watched(name)))
+        # an app can lose its name in the middle of an action, which must still be written down
+        busy = [name for name, app in self.apps.items() if app.action]
+        for name in self.names or sorted({*self.connector.labelled_apps(), *busy}):
+            app = self.apps.setdefault(name, _Watched(name))
+            try:
+                self.check(app)
+            except PlatformUnavailable:
+                raise
+            except Exception as e:  # something odd about one app must not leave the others unwatched
+                self._complain(app, f"could not be checked this time: {type(e).__name__}: {e}")
+
+    def _complain(self, app: _Watched, trouble: str) -> None:
+        """Guard's own trouble with an app, once: the next look is a few seconds away."""
+        if trouble != app.trouble:
+            app.trouble = trouble
+            self.say(app.name, trouble)
+
+    def _save(self, app: _Watched) -> None:
+        """A full disk must not stop Guard from protecting the app."""
+        try:
+            self.store.save(app.incident)
+        except OSError as e:
+            self._complain(app, f"  the incident could not be saved: {e}")
 
     def finish(self) -> None:
         """Wait for actions that have begun, so that no app is left halfway."""
@@ -182,7 +204,10 @@ class Guard:
     def _open(self, app: _Watched, now: float, snapshot: Snapshot, problem: Problem, lines: list[LogLine]) -> None:
         decision = decide(problem, snapshot.release, self.store.last_good(app.name, snapshot.release), snapshot.running or snapshot.restarting)
         if is_recent(problem, snapshot.release):
-            self.store.blame(app.name, snapshot.release)
+            try:
+                self.store.blame(app.name, snapshot.release)
+            except OSError as e:
+                self._complain(app, f"  the broken release could not be noted: {e}")
         app.incident = Incident(
             id=f"inc-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}",
             app=app.name,
@@ -200,17 +225,17 @@ class Guard:
                 TimelineEntry(at=now, text=problem.title),
             ],
         )
-        path = self.store.save(app.incident)
+        self._save(app)
         self.say(app.name, f"PROBLEM  {problem.title}")
         if problem.error and problem.error.file:
             self.say(app.name, f"  in {problem.error.file}:{problem.error.line}")
-        self.say(app.name, f"  noticed after {max(0, now - problem.since):.0f} s, saved as {path.name}")
+        self.say(app.name, f"  noticed after {max(0, now - problem.since):.0f} s, saved as {app.incident.id}.json")
         self._respond(app, decision, snapshot)
         self._tell(app.incident)
 
     def _note(self, app: _Watched, at: float, text: str) -> None:
         app.incident.timeline.append(TimelineEntry(at=at, text=text))
-        self.store.save(app.incident)
+        self._save(app)
         self.say(app.name, f"  {text}")
 
     def _respond(self, app: _Watched, decision: Decision, snapshot: Snapshot) -> None:
@@ -250,6 +275,8 @@ class Guard:
             detail, worked = app.action.result(), True
         except ActionFailed as e:
             detail, worked = str(e), False
+        except Exception as e:
+            detail, worked = f"The action stopped unexpectedly, so please look at the app ({type(e).__name__}: {e})", False
         app.action = None
         done = self.connector.now()
         incident.actions.append(ActionTaken(
@@ -293,7 +320,7 @@ class Guard:
         incident.status = "recovered"
         incident.recovered_at = now
         incident.timeline.append(TimelineEntry(at=now, text=why))
-        self.store.save(incident)
+        self._save(app)
         self.say(app.name, f"RECOVERED  {why} ({incident.id})")
         self._tell(incident)
         app.incident = app.last_kind = None
