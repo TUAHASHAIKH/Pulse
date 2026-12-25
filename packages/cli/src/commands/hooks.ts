@@ -16,8 +16,9 @@
 
 import { existsSync } from "node:fs";
 import { readFile, writeFile, unlink, mkdir, chmod } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, resolve } from "node:path";
 import chalk from "chalk";
+import { git } from "../utils/git.js";
 import {
   printBanner,
   printCompactBanner,
@@ -67,20 +68,15 @@ pulse review --push
 // ─── Hooks Command ───
 
 export async function hooksCommand(action: string): Promise<void> {
-  const projectRoot = process.cwd();
-  const gitDir = join(projectRoot, ".git");
-  const hooksDir = join(gitDir, "hooks");
-  const hookPath = join(hooksDir, "pre-push");
-
-  // Validate git repo
-  if (!existsSync(gitDir)) {
+  const hookPath = await prePushPath();
+  if (!hookPath) {
     printError("Not a git repository. Run this command inside a git project.");
     process.exit(1);
   }
 
   switch (action) {
     case "install":
-      await installHook(hooksDir, hookPath);
+      await installHook(hookPath);
       break;
     case "uninstall":
       await uninstallHook(hookPath);
@@ -95,12 +91,18 @@ export async function hooksCommand(action: string): Promise<void> {
   }
 }
 
+/** Where git looks for the hook. Not always .git/hooks: worktrees and tools like husky have their own place. */
+async function prePushPath(): Promise<string | null> {
+  try {
+    return resolve((await git(process.cwd(), "rev-parse", "--git-path", "hooks/pre-push")).trim());
+  } catch {
+    return null;
+  }
+}
+
 // ─── Install ───
 
-async function installHook(
-  hooksDir: string,
-  hookPath: string
-): Promise<void> {
+async function installHook(hookPath: string): Promise<void> {
   printBanner();
 
   const existing = existsSync(hookPath) ? await readFile(hookPath, "utf-8") : "";
@@ -124,7 +126,7 @@ async function installHook(
   }
 
   // Create hooks directory if it doesn't exist
-  await mkdir(hooksDir, { recursive: true });
+  await mkdir(dirname(hookPath), { recursive: true });
 
   // Write the hook file
   await writeFile(hookPath, HOOK_CONTENT, "utf-8");
@@ -138,7 +140,7 @@ async function installHook(
 
   printInfoBox(existing ? "HOOK UPDATED" : "HOOK INSTALLED", [
     { key: "Type", value: "pre-push", color: "cyan" },
-    { key: "Location", value: ".git/hooks/pre-push", color: "dim" },
+    { key: "Location", value: hookPath, color: "dim" },
     { key: "Trigger", value: "every git push", color: "green" },
   ]);
 
@@ -166,7 +168,7 @@ async function uninstallHook(hookPath: string): Promise<void> {
 
   if (!content.includes(HOOK_MARKER)) {
     printWarning("The existing pre-push hook was not created by Pulse.");
-    printInfo("Not removing it. Edit .git/hooks/pre-push manually if needed.");
+    printInfo(`Not removing it. Edit ${hookPath} manually if needed.`);
     console.log();
     return;
   }

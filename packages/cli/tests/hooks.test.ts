@@ -44,6 +44,22 @@ test("without Pulse a push goes through and says that nothing was reviewed", asy
   assert.match(out, /not reviewed/);
 });
 
+test("the hook lands where git looks for it", async () => {
+  const folder = repository({ "sub/app.py": "a = 1\n" });
+  git(folder, "worktree", "add", "-q", join(folder, "..", "tree-of-" + folder.slice(-6)), "-b", "other");
+  const worktree = join(folder, "..", "tree-of-" + folder.slice(-6));
+  assert.notEqual(push(await withHook(worktree), 0).pushed, null, "in a worktree");
+  await pulse(["hooks", "uninstall"], worktree);
+  assert.equal(push(worktree, 0).pushed, null, "removed again");
+
+  await withHook(join(folder, "sub"));
+  assert.notEqual(push(folder, 0).pushed, null, "installed from a subfolder");
+  await pulse(["hooks", "uninstall"], folder);
+
+  git(folder, "config", "core.hooksPath", ".husky");
+  assert.notEqual(push(await withHook(folder), 0).pushed, null, "with core.hooksPath");
+});
+
 test("an older hook of Pulse is replaced, somebody else's never", async () => {
   const folder = repository();
   write(folder, { ".git/hooks/pre-push": "#!/bin/sh\n# pulse-auto-review\nexit 1\n" });
