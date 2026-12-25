@@ -4,6 +4,7 @@ The practice app for Pulse Guard: one good release and five broken ones.
     python practice.py release good
     python practice.py release code-error
     python practice.py traffic
+    python practice.py release good --on kubernetes      (needs Minikube)
     python practice.py connect <owner/name>
     python practice.py remove
 
@@ -19,9 +20,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 import docker
@@ -44,6 +47,7 @@ COMMITS = {
     "frozen": "Clean up old activity in the background",
 }
 NAME = "practice-app"
+CLUSTER = "minikube"  # the only cluster this script touches
 OURS = {"pulse.practice": "true"}
 PORT = 4100
 
@@ -141,6 +145,91 @@ def release(client: docker.DockerClient, which: str, name: str = NAME, port: int
     )
 
 
+def _tool(name: str) -> str:
+    """Also finds programs that were installed after this terminal was opened."""
+    places = [
+        Path(os.environ.get("PROGRAMFILES", "")) / "Kubernetes" / "Minikube",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "DockerDesktop" / "resources" / "bin",
+        Path(os.environ.get("PROGRAMFILES", "")) / "Docker" / "Docker" / "resources" / "bin",
+    ]
+    found = shutil.which(name) or next((shutil.which(name, path=str(p)) for p in places if shutil.which(name, path=str(p))), None)
+    if not found:
+        raise SystemExit(f"{name} is not installed. See the README, 'On Kubernetes'.")
+    return found
+
+
+def _run(*command: str, text: str | None = None) -> str:
+    path = os.pathsep.join([str(Path(command[0]).parent), str(Path(_tool("docker")).parent), os.environ["PATH"]])
+    done = subprocess.run(command, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", env={**os.environ, "PATH": path})
+    if done.returncode:
+        raise SystemExit(f"{Path(command[0]).stem} failed: {(done.stderr or done.stdout).strip()[-500:]}")
+    return done.stdout
+
+
+def _kubectl(*args: str, text: str | None = None) -> str:
+    return _run(_tool("kubectl"), f"--context={CLUSTER}", "--namespace=default", *args, text=text)
+
+
+def manifest(tag: str, commit_id: str, name: str = NAME) -> dict:
+    """The app as a team would deploy it: two copies, a memory limit and health checks."""
+    health = {"httpGet": {"path": "/health", "port": 4000}, "timeoutSeconds": 2, "periodSeconds": 5}
+    labels = {"app": name, "pulse.practice": "true"}
+    deployment = {
+        "apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "labels": labels},
+        "spec": {"replicas": 2, "selector": {"matchLabels": {"app": name}}, "template": {
+            "metadata": {"labels": labels, "annotations": {"org.opencontainers.image.revision": commit_id}},
+            "spec": {"terminationGracePeriodSeconds": 5, "containers": [{
+                "name": "app", "image": tag, "imagePullPolicy": "IfNotPresent", "ports": [{"containerPort": 4000}],
+                "resources": {"limits": {"memory": "128Mi", "cpu": "500m"}, "requests": {"memory": "64Mi", "cpu": "50m"}},
+                "readinessProbe": {**health, "failureThreshold": 2}, "livenessProbe": {**health, "failureThreshold": 12},
+            }]},
+        }},
+    }
+    service = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": name, "labels": labels},
+               "spec": {"selector": {"app": name}, "ports": [{"port": 4000}]}}
+    return {"apiVersion": "v1", "kind": "List", "items": [deployment, service]}
+
+
+def release_on_kubernetes(client: docker.DockerClient, which: str, name: str = NAME) -> None:
+    _tool("minikube")
+    tag = build(client, which)
+    # the commit in the name: a cluster keeps an image it already knows by name
+    named = f"pulse-practice:{which}-{_git('rev-parse', '--short', 'HEAD')}"
+    client.images.get(tag).tag(named)
+    _run(_tool("minikube"), "-p", CLUSTER, "image", "load", named)
+    _kubectl("apply", "-f", "-", text=json.dumps(manifest(named, _git("rev-parse", "HEAD"), name)))
+
+
+def remove_from_kubernetes(name: str = NAME) -> None:
+    _kubectl("delete", "deployment,service", "-l", f"app={name},pulse.practice=true", "--ignore-not-found")
+
+
+@contextmanager
+def tunnel(name: str = NAME, port: int = PORT):
+    """Makes the app in the cluster answer on this computer while traffic runs."""
+    command = [_tool("kubectl"), f"--context={CLUSTER}", "--namespace=default", "port-forward", f"service/{name}", f"{port}:4000", "--address=127.0.0.1"]
+    stop = threading.Event()
+
+    def keep_open() -> None:  # it ends whenever the copy behind it is replaced
+        while not stop.is_set():
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            while process.poll() is None and not stop.wait(0.2):
+                pass
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            stop.wait(0.5)
+
+    thread = threading.Thread(target=keep_open, daemon=True)
+    thread.start()
+    time.sleep(2)
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(5)
+
+
 def _call(method: str, path: str, body: dict | None = None, port: int = PORT) -> tuple[int, dict]:
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method)
@@ -172,12 +261,21 @@ def traffic(seconds: int, port: int = PORT) -> dict[int, int]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the Pulse practice app")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("release", help="build and start a release").add_argument("name", choices=["good", *FAULTS])
-    commands.add_parser("traffic", help="use the app like a normal user").add_argument("--seconds", type=int, default=30)
+    starting = commands.add_parser("release", help="build and start a release")
+    starting.add_argument("name", choices=["good", *FAULTS])
+    using = commands.add_parser("traffic", help="use the app like a normal user")
+    using.add_argument("--seconds", type=int, default=30)
     commands.add_parser("connect", help="put the app in your own empty, private GitHub repository").add_argument("repo")
-    commands.add_parser("remove", help="stop and remove the practice app")
+    removing = commands.add_parser("remove", help="stop and remove the practice app")
+    for command in (starting, using, removing):
+        command.add_argument("--on", choices=["docker", "kubernetes"], default="docker", help="where the app runs (default docker)")
     args = parser.parse_args()
 
+    kubernetes = getattr(args, "on", "docker") == "kubernetes"
+    if args.command == "traffic" and kubernetes:
+        with tunnel():
+            print("Replies by status (0 = no answer):", traffic(args.seconds))
+        return
     if args.command == "traffic":
         print("Replies by status (0 = no answer):", traffic(args.seconds))
         return
@@ -185,10 +283,18 @@ def main() -> None:
         connect(args.repo)
         print(f"The practice app is in {args.repo}: main is the good release, release/... are the broken ones.")
         return
+    if args.command == "remove" and kubernetes:
+        remove_from_kubernetes()
+        print("Practice app removed from Kubernetes.")
+        return
     client = docker.from_env()
     if args.command == "remove":
         remove(client)
         print("Practice app removed.")
+        return
+    if kubernetes:
+        release_on_kubernetes(client, args.name)
+        print(f"Released '{args.name}' on Kubernetes: {FAULTS.get(args.name, 'works normally')}")
         return
     release(client, args.name)
     print(f"Released '{args.name}': {FAULTS.get(args.name, 'works normally')}")
