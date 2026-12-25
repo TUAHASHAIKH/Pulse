@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { agentStatesOf, catchUp, eventsOf, isRunning } from "../src/lib/review";
+import { agentStatesOf, catchUp, eventsOf, isRunning, tokensOf } from "../src/lib/review";
 import type { PulseEvent } from "../src/lib/socket";
 
 let clock = 1000;
@@ -67,4 +67,10 @@ describe("what the agents are doing", () => {
   test("stops with the review", () => {
     assert.deepEqual(states(live("a", "review_started", ["agent_started", { agent: "security" }], "review_cancelled"), "a"), { security: "idle" });
   });
+});
+
+test("the tokens of repairs count too, they are usually the larger part", () => {
+  const used = (input_tokens: number, output_tokens: number) => ({ token_usage: { input_tokens, output_tokens } });
+  const events = live("a", "review_started", ["review_completed", { results: [used(10, 1), {}], repair_results: [used(200, 20)] }], ["repair_completed", { repair: used(3000, 300) }], ["repair_completed", { error: "x" }]);
+  assert.deepEqual(tokensOf(events), { input: 3210, output: 321 });
 });

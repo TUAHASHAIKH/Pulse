@@ -1,6 +1,6 @@
 /** What the live events say about a review. Without React, so that it can be tested. */
 
-import type { AgentRuntimeState, PulseEvent } from "./socket";
+import type { AgentResult, AgentRuntimeState, PulseEvent, RepairResult } from "./socket";
 
 /** An event as the orchestrator remembers it for a page that connects later. */
 export interface EarlierEvent {
@@ -95,4 +95,18 @@ export function agentStatesOf(events: PulseEvent[]): Map<string, AgentRuntimeSta
     }
   }
   return states;
+}
+
+/** Tokens that the reviews and repairs in these events have used. */
+export function tokensOf(events: PulseEvent[]): { input: number; output: number } {
+  const total = { input: 0, output: 0 };
+  for (const { type, payload } of events) {
+    const work: (AgentResult | RepairResult | undefined)[] =
+      type === "review_completed" ? [...(payload.results ?? []), ...(payload.repair_results ?? [])] : type === "repair_completed" ? [payload.repair] : [];
+    for (const { token_usage } of work.filter((w) => w !== undefined)) {
+      total.input += token_usage?.input_tokens ?? 0;
+      total.output += token_usage?.output_tokens ?? 0;
+    }
+  }
+  return total;
 }

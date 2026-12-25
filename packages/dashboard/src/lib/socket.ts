@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo, useCallback } from "react";
 import { io, Socket } from "socket.io-client";
 import type { AgentStatus } from "./agents";
 import { getOrchestratorUrl } from "./config";
-import { agentStatesOf, catchUp, eventsOf, isRunning, type EarlierEvent } from "./review";
+import { agentStatesOf, catchUp, eventsOf, isRunning, tokensOf, type EarlierEvent } from "./review";
 
 /* ─── Types ─── */
 
@@ -115,6 +115,7 @@ export interface RepairResult {
   confidence: number;
   duration_seconds: number;
   error?: string;
+  token_usage?: AgentResult["token_usage"];
 }
 
 export interface PulseEvent {
@@ -345,8 +346,6 @@ export function usePulseSocket() {
       0
     );
 
-    let inputTokens = 0;
-    let outputTokens = 0;
     const agentTokens: Record<string, { input: number; output: number; model: string; duration: number; findings: number }> = {};
 
     for (const e of reviewCompletions) {
@@ -354,8 +353,6 @@ export function usePulseSocket() {
       for (const r of results) {
         const inT = r.token_usage?.input_tokens || 0;
         const outT = r.token_usage?.output_tokens || 0;
-        inputTokens += inT;
-        outputTokens += outT;
 
         const name = r.agent_name || "unknown";
         if (!agentTokens[name]) {
@@ -369,6 +366,7 @@ export function usePulseSocket() {
       }
     }
 
+    const { input: inputTokens, output: outputTokens } = tokensOf(events);
     const totalTokens = inputTokens + outputTokens;
 
     const criticalCount = reviewCompletions.reduce((acc, e) => {
