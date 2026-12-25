@@ -55,8 +55,17 @@ def format_as_github_comment(
         1 for r in results for f in r.findings if f.severity == Severity.INFO
     )
 
-    if total_findings == 0:
+    failed = [r for r in results if r.error]
+    if failed:
+        sections.append(_format_failed_agents(failed))
+
+    if not results:
+        sections.append("✅ **Nothing to review:** this change has no code that Pulse checks.\n")
+    elif total_findings == 0 and not failed:
         sections.append("✅ **No issues found.** Your code looks good!\n")
+    elif total_findings == 0 and len(failed) < len(results):
+        sections.append("The other agents found no issues.\n")
+    if total_findings == 0:
         sections.append(_format_footer(results))
         return "\n".join(sections)
 
@@ -97,6 +106,15 @@ def format_as_github_comment(
     return "\n".join(sections)
 
 
+def _format_failed_agents(failed: list[AgentResult]) -> str:
+    """No findings from an agent that failed doesn't mean the code is fine: say so."""
+    lines = ["⚠️ **This review is not complete.** The code was not checked by:\n"]
+    for r in failed:
+        reason = (r.error or "").strip().splitlines()[0][:200]
+        lines.append(f"- {r.agent_name.replace('_', ' ').title()} Agent did not finish: {reason}")
+    return "\n".join([*lines, ""])
+
+
 def _format_finding(finding: Finding) -> str:
     """Format a single finding as Markdown."""
     icon = SEVERITY_ICONS.get(finding.severity, "⚪")
@@ -130,12 +148,12 @@ def _format_footer(results: list[AgentResult]) -> str:
     total_tokens = sum(r.token_usage.total_tokens for r in results)
     total_duration = sum(r.duration_seconds for r in results)
     agent_names = ", ".join(
-        r.agent_name.replace("_", " ").title() + " Agent" for r in results
+        r.agent_name.replace("_", " ").title() + " Agent" for r in results if not r.error
     )
 
     return (
         f"\n---\n"
-        f"*Reviewed by Pulse {agent_names} · "
+        f"*{'Reviewed by Pulse ' + agent_names if agent_names else 'Pulse'} · "
         f"{total_duration:.1f}s · "
         f"{total_tokens:,} tokens*"
     )
