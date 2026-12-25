@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { CheckCheck, FolderOpen, GitBranch, MessageSquare, RefreshCw, Wrench } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
-import { getOrchestratorUrl } from "../../lib/config";
+import { send } from "../../lib/api";
 import { duration, sourceLabel } from "../../lib/format";
 import { repairCovers, type RepairResult, type usePulseSocket } from "../../lib/socket";
 import ui from "../ui/ui.module.css";
@@ -117,21 +117,11 @@ function RepairDetail({
   const deliver = async (method: "apply-local" | "pr-comment" | "commit-branch") => {
     setBusy(true);
     setNote(null);
-    try {
-      const res = await fetch(`${getOrchestratorUrl()}/api/fix/${method}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ review_id: reviewId, finding_index: repair.finding_index }),
-      });
-      const data = await res.json();
-      setNote({ ok: Boolean(data.success), text: data.message || (data.success ? "Done" : "Failed") });
-      // the file changed since this fix was written: offer to write it again
-      setStale(method === "apply-local" && !data.success);
-    } catch (err) {
-      setNote({ ok: false, text: `Could not reach the orchestrator: ${err}` });
-    } finally {
-      setBusy(false);
-    }
+    const { ok, message } = await send("POST", `/api/fix/${method}`, { review_id: reviewId, finding_index: repair.finding_index });
+    setNote({ ok, text: message || "Done" });
+    // the file changed since this fix was written: offer to write it again
+    setStale(method === "apply-local" && !ok);
+    setBusy(false);
   };
 
   const patchLines = (repair.patch || "").split("\n");
@@ -250,7 +240,7 @@ function RepairDetail({
           )}
           {stale && (
             <div className={styles.actions}>
-              <RegenerateButton reviewId={reviewId} findingIndex={repair.finding_index} onDone={(text) => setNote({ ok: true, text })} />
+              <RegenerateButton reviewId={reviewId} findingIndex={repair.finding_index} onDone={(ok, text) => setNote({ ok, text })} />
               <span className={styles.note}>Your file changed after this fix was written. A new fix is written against the current code.</span>
             </div>
           )}
@@ -262,21 +252,9 @@ function RepairDetail({
 
 /* ─── Regenerate one fix against the current code ─── */
 
-async function requestRepair(reviewId: string, findingIndex: number): Promise<string> {
-  try {
-    const res = await fetch(`${getOrchestratorUrl()}/api/repair`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ review_id: reviewId, finding_index: findingIndex }),
-    });
-    const data = await res.json();
-    return data.message || (data.success ? "Writing a new fix" : "Could not start the repair");
-  } catch (err) {
-    return `Could not reach the orchestrator: ${err}`;
-  }
-}
+const requestRepair = (reviewId: string, findingIndex: number) => send("POST", "/api/repair", { review_id: reviewId, finding_index: findingIndex });
 
-function RegenerateButton({ reviewId, findingIndex, onDone }: { reviewId: string; findingIndex: number; onDone: (text: string) => void }) {
+function RegenerateButton({ reviewId, findingIndex, onDone }: { reviewId: string; findingIndex: number; onDone: (ok: boolean, text: string) => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <button
@@ -285,7 +263,8 @@ function RegenerateButton({ reviewId, findingIndex, onDone }: { reviewId: string
       disabled={busy}
       onClick={async () => {
         setBusy(true);
-        onDone(await requestRepair(reviewId, findingIndex));
+        const { ok, message } = await requestRepair(reviewId, findingIndex);
+        onDone(ok, message);
       }}
     >
       <RefreshCw size={16} aria-hidden /> {busy ? "Regenerating…" : "Regenerate against current code"}
@@ -337,24 +316,13 @@ function ApplyAllPanel({ reviewId, repairs, repairsRunning }: { reviewId: string
   const call = async (dryRun: boolean, only?: number[]): Promise<BatchResponse | null> => {
     setBusy(true);
     setError(null);
-    try {
-      const res = await fetch(`${getOrchestratorUrl()}/api/fix/apply-all`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ review_id: reviewId, dry_run: dryRun, only: only ?? null }),
-      });
-      const data = (await res.json()) as Partial<BatchResponse>;
-      if (!res.ok || typeof data.success !== "boolean") {
-        setError(data.message || "The orchestrator could not check the fixes. Is it up to date?");
-        return null;
-      }
-      return { dry_run: dryRun, message: "", files_changed: [], ...data, outcomes: data.outcomes ?? [] } as BatchResponse;
-    } catch (err) {
-      setError(`Could not reach the orchestrator: ${err}`);
+    const { message, data } = await send<BatchResponse>("POST", "/api/fix/apply-all", { review_id: reviewId, dry_run: dryRun, only: only ?? null });
+    setBusy(false);
+    if (typeof data?.success !== "boolean") {
+      setError(message);
       return null;
-    } finally {
-      setBusy(false);
     }
+    return { ...data, message, files_changed: data.files_changed ?? [], outcomes: data.outcomes ?? [] };
   };
 
   const runCheck = async () => {
@@ -423,8 +391,8 @@ function ApplyAllPanel({ reviewId, repairs, repairsRunning }: { reviewId: string
                       type="button"
                       className={`${ui.btn} ${ui.btnSmall}`}
                       onClick={async () => {
-                        const msg = await requestRepair(reviewId, o.finding_index);
-                        setRegenerating((m) => ({ ...m, [o.finding_index]: msg }));
+                        const { message } = await requestRepair(reviewId, o.finding_index);
+                        setRegenerating((m) => ({ ...m, [o.finding_index]: message }));
                       }}
                     >
                       <RefreshCw size={14} aria-hidden /> Regenerate

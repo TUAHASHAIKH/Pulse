@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Settings as SettingsIcon } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
+import { send } from "../../lib/api";
 import { getOrchestratorUrl } from "../../lib/config";
 import ui from "../ui/ui.module.css";
 import styles from "./Settings.module.css";
@@ -94,24 +95,10 @@ export function SettingsView({ isConnected }: { isConnected: boolean }) {
   const save = async () => {
     if (!draft) return;
     setSaving(true);
-    try {
-      const res = await fetch(`${getOrchestratorUrl()}/api/settings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setSaved(draft);
-        setStatus({ ok: true, text: "Settings saved" });
-      } else {
-        setStatus({ ok: false, text: "The orchestrator could not save the settings" });
-      }
-    } catch (e) {
-      setStatus({ ok: false, text: `Could not reach the orchestrator: ${e}` });
-    } finally {
-      setSaving(false);
-    }
+    const { ok, message } = await send("POST", "/api/settings", draft);
+    if (ok) setSaved(draft);
+    setStatus({ ok, text: ok ? "Settings saved" : `Not saved. ${message}` });
+    setSaving(false);
   };
 
   if (!draft) {
@@ -196,7 +183,7 @@ export function SettingsView({ isConnected }: { isConnected: boolean }) {
           {(changed.length > 0 || status) && (
             <div className={styles.saveBar} role="status">
               <span className={styles.saveText} style={status ? { color: status.ok ? "var(--ok)" : "var(--crit)" } : undefined}>
-                {status && changed.length === 0 ? status.text : `${changed.length} unsaved change${changed.length === 1 ? "" : "s"}`}
+                {status ? status.text : `${changed.length} unsaved change${changed.length === 1 ? "" : "s"}`}
               </span>
               {changed.length > 0 && (
                 <>
@@ -239,16 +226,14 @@ function CacheRow() {
 
   const clear = async () => {
     setBusy(true);
-    try {
-      const res = await fetch(`${getOrchestratorUrl()}/api/cache`, { method: "DELETE" });
-      const data = await res.json();
+    const { ok, message, data } = await send<{ entries: number; bytes: number }>("DELETE", "/api/cache");
+    if (ok && data) {
       setStats({ entries: 0, bytes: 0 });
       setNote(`Cleared ${data.entries} cached repl${data.entries === 1 ? "y" : "ies"} (${formatBytes(data.bytes)})`);
-    } catch (e) {
-      setNote(`Could not reach the orchestrator: ${e}`);
-    } finally {
-      setBusy(false);
+    } else {
+      setNote(message);
     }
+    setBusy(false);
   };
 
   return (

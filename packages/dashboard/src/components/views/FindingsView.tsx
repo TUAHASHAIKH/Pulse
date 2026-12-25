@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Copy, Flag, ShieldCheck, Wrench } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
-import { getOrchestratorUrl } from "../../lib/config";
+import { send } from "../../lib/api";
 import { agentLabel, duration, sourceLabel, timeAgo } from "../../lib/format";
 import { unfinished, verdictOf } from "../../lib/review";
 import { repairCovers, type AgentFinding, type usePulseSocket } from "../../lib/socket";
@@ -267,43 +267,24 @@ function FindingDetail({
 
   const markFalsePositive = async () => {
     setBusy(true);
-    try {
-      const res = await fetch(`${getOrchestratorUrl()}/api/feedback/false-positive`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          review_id: reviewId,
-          agent_name: finding.agent,
-          file: finding.file,
-          line: finding.line,
-          title: finding.title,
-          category: finding.category,
-          evidence: finding.evidence ?? "",
-        }),
-      });
-      const data = await res.json();
-      setNote(data.success ? "Marked as a false positive — Pulse won't report it again" : data.message || "Could not save");
-    } catch (err) {
-      setNote(`Could not save: ${err}`);
-    } finally {
-      setBusy(false);
-    }
+    const { ok, message } = await send("POST", "/api/feedback/false-positive", {
+      review_id: reviewId,
+      agent_name: finding.agent,
+      file: finding.file,
+      line: finding.line,
+      title: finding.title,
+      category: finding.category,
+      evidence: finding.evidence ?? "",
+    });
+    setNote(ok ? "Marked as a false positive — Pulse won't report it again" : message);
+    setBusy(false);
   };
 
   const [repairNote, setRepairNote] = useState<string | null>(null);
   const requestRepair = async () => {
     setNote(null);
-    try {
-      const res = await fetch(`${getOrchestratorUrl()}/api/repair`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ review_id: reviewId, finding_index: finding.index }),
-      });
-      const data = await res.json();
-      setRepairNote(data.message || (data.success ? "Repair started" : "Could not start the repair"));
-    } catch (err) {
-      setRepairNote(`Could not reach the orchestrator: ${err}`);
-    }
+    const { message } = await send("POST", "/api/repair", { review_id: reviewId, finding_index: finding.index });
+    setRepairNote(message);
   };
   // The repair note only matters until the repair shows up
   const shownNote = note ?? (repairNote && (repairing || !hasRepair) ? repairNote : null);

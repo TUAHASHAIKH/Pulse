@@ -9,7 +9,7 @@ import { IncidentsView } from "../components/views/IncidentsView";
 import { SettingsView } from "../components/views/SettingsView";
 import { OverviewView } from "../components/views/OverviewView";
 import { X } from "lucide-react";
-import { getOrchestratorUrl } from "../lib/config";
+import { send } from "../lib/api";
 import ui from "../components/ui/ui.module.css";
 import { usePulseSocket } from "../lib/socket";
 import styles from "./page.module.css";
@@ -41,21 +41,12 @@ export default function Dashboard() {
   const startReview = useCallback(async (path: string, body: object) => {
     setNotice(null);
     setView("live");
-    try {
-      const res = await fetch(`${getOrchestratorUrl()}${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = (await res.json().catch(() => ({}))) as { status?: string; review_id?: string; message?: string; scan_stats?: unknown };
-      if (!res.ok || data.status === "error") {
-        setNotice({ tone: "crit", text: data.message || `The orchestrator could not start the review (HTTP ${res.status}).` });
-      } else if (!data.review_id && data.message) {
-        // nothing was reviewed: e.g. a full audit with every file unchanged
-        setNotice({ tone: "info", text: data.message.replace(/ Use force=true to re-scan everything\.?/, ""), rescan: Boolean(data.scan_stats) });
-      }
-    } catch (err) {
-      setNotice({ tone: "crit", text: `Could not reach the orchestrator: ${err}` });
+    const { ok, message, data } = await send<{ review_id?: string; scan_stats?: unknown }>("POST", path, body);
+    if (!ok) {
+      setNotice({ tone: "crit", text: message });
+    } else if (!data?.review_id && message) {
+      // nothing was reviewed: e.g. a full audit with every file unchanged
+      setNotice({ tone: "info", text: message.replace(/ Use force=true to re-scan everything\.?/, ""), rescan: Boolean(data?.scan_stats) });
     }
   }, []);
 
