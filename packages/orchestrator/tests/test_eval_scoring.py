@@ -49,6 +49,19 @@ def test_pilot_has_40_cases_split_into_tune_and_report():
     assert len(load_cases(split="tune")) == 13 and len(load_cases(split="report")) == 27
 
 
+def test_the_run_also_stops_at_the_errors_pulse_says_in_plain_words():
+    """Otherwise a refused key fails every case, one after the other, and gives a score of 0."""
+    from app.integrations.llm_client import _in_plain_words
+    from eval.run_eval import _fatal_error
+
+    def said(status, text):
+        return _in_plain_words(type("ProviderError", (Exception,), {"status_code": status})(text), "anthropic", "a-model")
+
+    assert _fatal_error([said(401, "invalid x-api-key")] * 3) == "key"
+    assert _fatal_error([said(400, "Your credit balance is too low to access the Anthropic API")] * 3) == "limit"
+    assert _fatal_error([said(404, "model: a-model")] * 3) == "model"
+
+
 def test_fatal_errors_stop_the_run():
     from eval.run_eval import _fatal_error
     limit = ("Security Agent failed: Error code: 400 - {'type': 'invalid_request_error', 'message': "

@@ -46,23 +46,28 @@ if str(ORCH_ROOT) not in sys.path:
 
 from eval.scoring import CaseScore, Counts, Expected, Predicted, score_case  # noqa: E402
 
-_AUTH_ERROR = re.compile(r"\b401\b|invalid[_ ]api[_ ]key|authentication", re.I)
+# In the provider's words, or in Pulse's (llm_client._in_plain_words)
+_AUTH_ERROR = re.compile(r"\b401\b|invalid[_ ]api[_ ]key|authentication|key was refused", re.I)
+_MODEL_ERROR = re.compile(r"does not offer the model", re.I)
 # Spending caps and exhausted credit: every later call fails the same way.
 _LIMIT_ERROR = re.compile(
-    r"usage limits|spend(ing)? limit|credit balance is too low|insufficient[_ ]quota|exceeded your current quota",
+    r"usage limits|spend(ing)? limit|credit balance is too low|insufficient[_ ]quota|exceeded your current quota|no credit left",
     re.I,
 )
 
 
 def _fatal_error(errors: list[str]) -> str | None:
-    """'key' or 'limit' when every agent of a case failed for that reason, else None."""
+    """'key', 'limit' or 'model' when every agent of a case failed for that reason, else None."""
     if not errors:
         return None
     if all(_AUTH_ERROR.search(e) for e in errors):
         return "key"
     if all(_LIMIT_ERROR.search(e) for e in errors):
         return "limit"
+    if all(_MODEL_ERROR.search(e) for e in errors):
+        return "model"
     return None
+
 
 AGENT_PROMPT_KEYS = ["security", "performance", "code_quality", "repair"]
 STATIC_ENABLED = True
@@ -372,7 +377,7 @@ async def main_async(args: argparse.Namespace) -> int:
 
     sem = asyncio.Semaphore(args.concurrency)
 
-    rejected: list[tuple[str, str]] = []  # (key or limit, first error)
+    rejected: list[tuple[str, str]] = []  # (key, limit or model, first error)
 
     async def guarded(case: Case) -> CaseRun | None:
         async with sem:
@@ -395,6 +400,8 @@ async def main_async(args: argparse.Namespace) -> int:
                 print(f"\nStopped: the {settings.llm_provider} API rejected the key.\n"
                       f"  {message[:200]}\n"
                       "  Check that the key belongs to this provider (--provider anthropic|openai|groq).")
+            elif kind == "model":
+                print(f"\nStopped: the model can't be used.\n  {message[:200]}\n  Name another one with --model.")
             else:
                 print(f"\nStopped: the {settings.llm_provider} account has reached its usage limit.\n"
                       f"  {message[:200]}\n"
