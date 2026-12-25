@@ -110,3 +110,30 @@ export function tokensOf(events: PulseEvent[]): { input: number; output: number 
   }
   return total;
 }
+
+/** Agents that did not finish, with the reason. A full audit answers once per batch: the same reason counts once. */
+export function unfinished(results: AgentResult[]): { agent: string; error: string }[] {
+  const seen = new Map(results.filter((r) => r.error).map((r) => [`${r.agent_name}: ${r.error}`, { agent: r.agent_name, error: r.error! }]));
+  return [...seen.values()];
+}
+
+/** The headline of a finished review. "Clean" only when every agent has looked. */
+export function verdictOf(results: AgentResult[]): { tone: "crit" | "warn" | "ok"; title: string; text: string } {
+  const findings = results.flatMap((r) => r.findings ?? []);
+  const critical = findings.filter((f) => f.severity === "critical").length;
+  const missing = new Set(unfinished(results).map((u) => u.agent)).size;
+  if (critical) {
+    return {
+      tone: "crit",
+      title: critical > 1 ? `${critical} critical findings need attention` : "1 critical finding needs attention",
+      text: "Fix them, use a verified repair, or mark false positives so they stop coming back.",
+    };
+  }
+  if (missing) {
+    return { tone: "warn", title: "Incomplete — not everything was checked", text: `${missing} agent${missing > 1 ? "s" : ""} did not finish, so problems can have been missed. Run the review again.` };
+  }
+  if (!results.length) return { tone: "warn", title: "Nothing to review here", text: "The change holds only documentation, lock files or ignored files." };
+  return findings.length
+    ? { tone: "ok", title: "No critical findings", text: "Warnings and info are worth a look." }
+    : { tone: "ok", title: "Clean — nothing found", text: "Every agent finished and has nothing to report." };
+}

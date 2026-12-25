@@ -5,6 +5,7 @@ import { AlertCircle, CheckCircle2, Copy, Flag, ShieldCheck, Wrench } from "luci
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { getOrchestratorUrl } from "../../lib/config";
 import { agentLabel, duration, sourceLabel, timeAgo } from "../../lib/format";
+import { unfinished, verdictOf } from "../../lib/review";
 import { repairCovers, type AgentFinding, type usePulseSocket } from "../../lib/socket";
 import ui from "../ui/ui.module.css";
 import styles from "./Findings.module.css";
@@ -75,7 +76,8 @@ export function FindingsView({
     warning: agentFindings.filter((f) => f.severity === "warning").length,
     info: agentFindings.filter((f) => f.severity === "info").length,
   };
-  const agentErrors = (currentReview?.results || []).filter((r) => r.error);
+  const verdict = verdictOf(currentReview?.results ?? []);
+  const agentCount = new Set((currentReview?.results ?? []).map((r) => r.agent_name)).size;
   const totalSeconds = Math.max(0, ...(currentReview?.results || []).map((r) => r.duration_seconds || 0));
 
   /* A review that failed or was cancelled found nothing because it never finished: not "clean" */
@@ -106,7 +108,7 @@ export function FindingsView({
         meta={
           <>
             <span>{agentFindings.length} finding(s)</span>
-            <span>{(currentReview.results || []).length} agent(s)</span>
+            <span>{agentCount} agent(s)</span>
             {totalSeconds > 0 && <span>{duration(totalSeconds)}</span>}
             {filteredTotal > 0 && (
               <span title={`Reported by the agents but removed by Pulse: ${filteredDetail}`}>
@@ -117,26 +119,16 @@ export function FindingsView({
         }
       />
 
-      <section aria-label="Verdict" className={counts.critical ? styles.verdictCrit : styles.verdict}>
+      <section aria-label="Verdict" className={verdict.tone === "crit" ? styles.verdictCrit : styles.verdict}>
         <div className={styles.verdictText}>
-          {counts.critical ? (
-            <AlertCircle size={22} color="var(--crit)" aria-hidden />
-          ) : (
+          {verdict.tone === "ok" ? (
             <CheckCircle2 size={22} color="var(--ok)" aria-hidden />
+          ) : (
+            <AlertCircle size={22} color={`var(--${verdict.tone})`} aria-hidden />
           )}
           <div>
-            <div className={styles.verdictTitle}>
-              {counts.critical
-                ? `${counts.critical} critical finding${counts.critical > 1 ? "s" : ""} need attention`
-                : agentFindings.length
-                  ? "No critical findings"
-                  : "Clean — nothing found"}
-            </div>
-            <div className={styles.verdictSub}>
-              {counts.critical
-                ? "Fix them, use a verified repair, or mark false positives so they stop coming back."
-                : "Warnings and info are worth a look but won't block a push."}
-            </div>
+            <div className={styles.verdictTitle}>{verdict.title}</div>
+            <div className={styles.verdictSub}>{verdict.text}</div>
           </div>
         </div>
         <div className={styles.counts}>
@@ -147,9 +139,9 @@ export function FindingsView({
         </div>
       </section>
 
-      {agentErrors.map((r) => (
-        <div key={r.agent_name} className={styles.errorBox} role="alert">
-          <strong>{agentLabel(r.agent_name)} agent did not complete.</strong> {r.error} — its findings are missing from this review.
+      {unfinished(currentReview.results ?? []).map(({ agent, error }) => (
+        <div key={`${agent}: ${error}`} className={styles.errorBox} role="alert">
+          <strong>{agentLabel(agent)} agent did not complete.</strong> {error} — its findings are missing from this review.
         </div>
       ))}
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { agentStatesOf, catchUp, eventsOf, isRunning, tokensOf } from "../src/lib/review";
-import type { PulseEvent } from "../src/lib/socket";
+import { agentStatesOf, catchUp, eventsOf, isRunning, tokensOf, unfinished, verdictOf } from "../src/lib/review";
+import type { AgentResult, PulseEvent } from "../src/lib/socket";
 
 let clock = 1000;
 /** Events of one review as the page got them, newest first. */
@@ -73,4 +73,27 @@ test("the tokens of repairs count too, they are usually the larger part", () => 
   const used = (input_tokens: number, output_tokens: number) => ({ token_usage: { input_tokens, output_tokens } });
   const events = live("a", "review_started", ["review_completed", { results: [used(10, 1), {}], repair_results: [used(200, 20)] }], ["repair_completed", { repair: used(3000, 300) }], ["repair_completed", { error: "x" }]);
   assert.deepEqual(tokensOf(events), { input: 3210, output: 321 });
+});
+
+describe("the headline of a review", () => {
+  const agent = (agent_name: string, severities: string[] = [], error?: string) => ({ agent_name, findings: severities.map((severity) => ({ severity })), error }) as AgentResult;
+  const title = (...results: AgentResult[]) => verdictOf(results).title;
+
+  test("says clean only when every agent has looked", () => {
+    assert.match(title(agent("security"), agent("performance")), /^Clean/);
+    assert.match(title(agent("security"), agent("performance", [], "timed out")), /^Incomplete/);
+    assert.match(title(agent("security", ["warning"]), agent("performance", [], "timed out")), /^Incomplete/);
+    assert.match(title(), /^Nothing to review/);
+  });
+
+  test("puts critical findings first", () => {
+    assert.match(title(agent("security", ["critical", "info"]), agent("performance", [], "timed out")), /^1 critical finding needs/);
+    assert.match(title(agent("security", ["warning"])), /^No critical/);
+  });
+
+  test("names a failed agent of a full audit once, not once per batch", () => {
+    const results = [agent("security", [], "wrong key"), agent("security", [], "wrong key"), agent("security"), agent("performance", [], "timed out")];
+    assert.deepEqual(unfinished(results), [{ agent: "security", error: "wrong key" }, { agent: "performance", error: "timed out" }]);
+    assert.match(verdictOf(results).text, /^2 agents/);
+  });
 });
