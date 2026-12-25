@@ -55,11 +55,9 @@ export function LiveRunView({
     const has = (type: string, pred: (p: Record<string, unknown>) => boolean = () => true) =>
       currentEvents.some((e) => e.type === type && pred(e.payload));
     const started = REVIEWERS.filter((a) => agentStates.get(a));
-    const reviewersDone = started.length > 0 && started.every((a) => {
-      const s = agentStates.get(a)?.status;
-      return s === "completed" || s === "error";
-    });
-    const reviewerError = started.some((a) => agentStates.get(a)?.status === "error");
+    const failed = started.filter((a) => agentStates.get(a)?.status === "error").length;
+    const done = failed + started.filter((a) => agentStates.get(a)?.status === "completed").length;
+    const reviewersDone = started.length > 0 && done === started.length;
     const repair = agentStates.get("repair");
     const finished =
       !isActive && (has("review_completed") || Boolean(currentReview?.saved && !currentReview.cancelled));
@@ -76,8 +74,8 @@ export function LiveRunView({
       },
       {
         label: "Agents",
-        state: reviewersDone || finished ? (reviewerError ? "error" : "done") : agentsStarted ? "running" : "waiting",
-        note: agentsStarted ? `${started.filter((a) => ["completed", "error"].includes(agentStates.get(a)?.status ?? "")).length}/${started.length} done` : undefined,
+        state: reviewersDone || finished ? (failed ? "error" : "done") : agentsStarted ? "running" : "waiting",
+        note: agentsStarted ? `${done}/${started.length} done${failed ? ` · ${failed} failed` : ""}` : undefined,
       },
       { label: "Validate & dedup", state: repair || finished ? "done" : reviewersDone ? "running" : "waiting" },
       {
