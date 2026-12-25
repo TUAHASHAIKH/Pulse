@@ -351,6 +351,9 @@ async def auto_deliver_repairs(
     delivery_mode = get_setting("fix_delivery", "ask")
     if delivery_mode == "ask":
         return []
+    if delivery_mode == "local" and repo and pr_number:
+        logger.info(f"Fixes for {repo}#{pr_number} are not written into the local copy, which is other code")
+        return []
 
     delivered: list[FixApplicationResponse] = []
 
