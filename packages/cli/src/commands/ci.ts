@@ -193,7 +193,7 @@ export function toSarif(findings: Array<Finding & { agent: string }>): Record<st
       message: { text },
       locations: [{
         physicalLocation: {
-          artifactLocation: { uri: f.file.replace(/\\/g, "/"), uriBaseId: "%SRCROOT%" },
+          artifactLocation: { uri: f.file.split(/[\\/]/).map(encodeURIComponent).join("/"), uriBaseId: "%SRCROOT%" },
           region: { startLine: Math.max(1, f.line || 1) },
         },
       }],
