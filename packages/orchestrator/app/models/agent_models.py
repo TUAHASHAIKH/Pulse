@@ -245,7 +245,7 @@ class AgentResult(BaseModel):
         return counts
 
 
-# ─── Repair Agent Models (Phase 4) ───
+# ─── Repair Agent Models ───
 
 
 class RepairStatus(str, Enum):

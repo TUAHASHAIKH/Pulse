@@ -1,2 +1,1 @@
-# Docker sandbox — Phase 4
-from app.sandbox.docker_runner import docker_runner
+# Runs a project's tests in Docker, to check fixes

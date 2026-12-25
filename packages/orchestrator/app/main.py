@@ -15,7 +15,7 @@ Architecture:
   │                                          │
   │   /health              → FastAPI          │
   │   /webhook/github      → FastAPI          │
-  │   /api/review          → FastAPI (Phase 2)│
+  │   /api/*               → FastAPI          │
   │   /docs                → FastAPI (Swagger)│
   │   /socket.io/*         → Socket.io        │
   └──────────────────────────────────────────┘
@@ -203,7 +203,7 @@ async def health_check():
     )
 
 
-# ─── Fix Application API (Phase 4) ───
+# ─── Fix Application API ───
 
 
 def _find_repair(request: FixApplicationRequest, method: str):

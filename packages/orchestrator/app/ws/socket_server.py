@@ -11,11 +11,16 @@ Architecture:
   - Any module can call emit_event() to push data to all connected clients
 
 Events emitted:
-  - "webhook_received"  → a GitHub webhook was received and validated
-  - "agent_started"     → an agent began processing (Phase 2+)
-  - "agent_completed"   → an agent finished with findings (Phase 2+)
-  - "repair_attempt"    → Repair Agent is trying a fix (Phase 4+)
-  - "incident_detected" → Sentinel detected an issue (Phase 7+)
+  - "webhook_received"            → a GitHub webhook was received and validated
+  - "review_started", then one of "review_completed", "review_failed", "review_cancelled"
+  - "static_analysis_completed"   → ruff, bandit and the other tools are done
+  - "agent_started" / "agent_completed"
+  - "findings_suppressed"         → findings marked as "not a bug" before
+  - "repair_started", "repair_attempt", "repair_succeeded", "repair_failed", "repair_skipped", "repair_completed"
+  - "fix_delivered"               → a fix was applied, committed or posted
+
+Guard and Heal run as their own programs. The dashboard reads their incidents
+from /api/incidents instead.
 """
 
 import socketio
