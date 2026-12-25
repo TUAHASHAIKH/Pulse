@@ -1,0 +1,56 @@
+"""What the AI client does with refusals and odd answers. All providers here are fakes."""
+
+import asyncio
+import json
+import types
+
+import pytest
+
+from app.agents import repair_agent
+from app.config import settings
+from app.integrations import llm_client as module
+from app.integrations.llm_client import LLMClient
+from app.models.agent_models import Finding, Severity
+
+
+class Refused(Exception):
+    def __init__(self, status, text):
+        super().__init__(f"Error code: {status} - {text}")
+        self.status_code = status
+
+
+class APIConnectionError(Exception):
+    pass
+
+
+def ask(monkeypatch, *answers, provider="openai", model="gpt-x"):
+    """Sends one question. `answers` are what the provider does each time. Gives (answer, requests)."""
+    requests, queue = [], list(answers)
+
+    async def create(**kwargs):
+        requests.append(kwargs)
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, Exception):
+            raise answer
+        choice = types.SimpleNamespace(message=types.SimpleNamespace(content=json.dumps(answer)), finish_reason="stop")
+        return types.SimpleNamespace(choices=[choice], usage=None)
+
+    client = LLMClient()
+    fake = types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create)))
+    monkeypatch.setattr(client, "_get_openai_client", lambda: fake)
+    monkeypatch.setattr(client, "_get_groq_client", lambda: fake)
+    for name, value in {"llm_api_key": "test", "llm_provider": provider, "llm_model": model}.items():
+        monkeypatch.setattr(settings, name, value)
+    return lambda: (asyncio.run(client.call("Answer in JSON", "x")), requests)
+
+
+@pytest.mark.parametrize("error, words", [
+    (Refused(401, "Incorrect API key provided: sk-ab***wxyz"), "key was refused"),
+    (Refused(400, "Your credit balance is too low to access the API"), "no credit left"),
+    (Refused(404, "The model `gpt-x` does not exist or you do not have access to it"), "gpt-x"),
+    (APIConnectionError("Connection error."), "internet connection"),
+])
+def test_the_error_says_what_to_do(monkeypatch, error, words):
+    with pytest.raises(RuntimeError, match=words) as raised:
+        ask(monkeypatch, error)()
+    assert "sk-ab" not in str(raised.value)

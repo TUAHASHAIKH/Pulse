@@ -142,6 +142,20 @@ def _rejects_sampling(model: str) -> bool:
     return bool(m) and int(m.group(1)) >= 5
 
 
+def _in_plain_words(error: Exception, provider: str, model: str) -> Optional[str]:
+    """What the user can do about it, or None when the provider's own message is all there is."""
+    status, text = getattr(error, "status_code", None), str(error).lower()
+    if status == 401 or "invalid x-api-key" in text:
+        return f"Your {provider} key was refused. Run `pulse init` and enter a working one."
+    if "credit balance" in text:
+        return f"Your {provider} account has no credit left. Add some, then try again."
+    if status == 404:
+        return f"{provider} does not offer the model '{model}' to your key. Set another \"llm_model\" in .pulse/config.json."
+    if type(error).__name__ == "APIConnectionError":
+        return f"{provider} can't be reached. Check your internet connection."
+    return None
+
+
 class LLMResponse:
     """Parsed response from an LLM call."""
 
@@ -365,6 +379,9 @@ class LLMClient:
                     await asyncio.sleep(wait_time)
                 else:
                     logger.error(f"LLM call failed after {attempt} attempt(s): {e}")
+                    words = _in_plain_words(e, provider, model)
+                    if words:
+                        raise RuntimeError(words) from e
                     raise
 
         raise RuntimeError("LLM call failed to execute. Check MAX_RETRIES.")
