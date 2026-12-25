@@ -170,7 +170,10 @@ export async function startCommand(options: {
   }
 
   // 8. Handle graceful shutdown
-  const shutdown = async (signal: string) => {
+  let stopping = false;
+  const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
     console.log();
 
     const spinner = createSpinner("Shutting down...");
@@ -185,11 +188,12 @@ export async function startCommand(options: {
     process.exit(0);
   };
 
-  process.on("SIGINT", () => shutdown("SIGINT"));
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 
   // Keep the process alive
   orchestrator.on("exit", async (code) => {
+    if (stopping) return; // Ctrl+C reaches it too
     printError(`Orchestrator exited with code ${code}`);
     if (dashboard?.pid) await killProcessTree(dashboard.pid);
     await removePidFile(projectRoot);
