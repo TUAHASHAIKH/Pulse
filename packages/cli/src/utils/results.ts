@@ -5,8 +5,11 @@
  */
 
 import chalk from "chalk";
-import type { Review } from "./api.js";
+import type { Finding, Review } from "./api.js";
 import { printError, printInfo, printReviewSummary, printWarning, PULSE_AMBER, PULSE_CYAN, PULSE_DIM, PULSE_GRAY, PULSE_RED } from "./ui.js";
+
+/** The worst first. */
+const rank = (finding: Finding) => ["critical", "warning"].indexOf(finding.severity) + 1 || 3;
 
 /** Prints a finished review and returns the number of findings. `short` leaves out what each finding says. */
 export function showReview(review: Review, short = false): number {
@@ -46,10 +49,10 @@ export function showReview(review: Review, short = false): number {
     console.log();
     console.log("  " + PULSE_CYAN("▸") + " " + chalk.bold.white(agent.agent_name));
 
-    for (const finding of agent.findings) {
+    for (const finding of [...agent.findings].sort((a, b) => rank(a) - rank(b))) {
       const color = finding.severity === "critical" ? PULSE_RED : finding.severity === "warning" ? PULSE_AMBER : chalk.blue;
       console.log(`    ${color(` ${finding.severity.toUpperCase()} `)} ${chalk.white(finding.title)}`);
-      console.log(`         ${PULSE_DIM(finding.file)}`);
+      console.log(`         ${PULSE_DIM(`${finding.file}:${finding.line}`)}`);
       console.log(`         ${PULSE_GRAY(finding.explanation)}`);
     }
   }

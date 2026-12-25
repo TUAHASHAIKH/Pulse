@@ -58,4 +58,10 @@ describe("pulse review", { concurrency: 4 }, () => {
     assert.doesNotMatch(out, /looks g/);
     assert.equal(code, 0);
   });
+
+  test("a finding says in which line it is, the worst first", async () => {
+    const { out } = await reviewing(review([agent("security", [finding(), finding({ line: 3, severity: "critical", title: "Worse" })])]));
+    assert.match(out, /app\.py:7/);
+    assert.ok(out.indexOf("Worse") < out.indexOf("Query built from text"), out);
+  });
 });
