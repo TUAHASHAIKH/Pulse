@@ -32,7 +32,6 @@ DEFAULTS = {
     "block_push": True,           # ask "Continue pushing? Y/n" after review
     "min_confidence_threshold": 0.6,
     "repair_min_confidence": 0.6,
-    "context_window_lines": 40,
     "max_findings_per_agent": 15,   # non-critical cap; criticals always kept
     "max_findings_per_file": 8,     # non-critical cap per file; criticals don't count toward it
     "strict_evidence_validation": True,

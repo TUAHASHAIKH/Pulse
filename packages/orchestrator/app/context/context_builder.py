@@ -10,7 +10,6 @@ from typing import Optional
 
 from app.context.diff_parser import ParsedDiff, content_matches_diff, parse_diff
 from app.context.enclosing import build_enclosing_context
-from app.settings_store import get_setting
 from app.utils.files import inside
 from app.utils.logger import setup_logger
 
@@ -19,6 +18,8 @@ logger = setup_logger("pulse.context")
 MAX_FILE_CHARS = 12000
 MAX_CONTEXT_CHARS = 8000
 MAX_FILE_LINES = 500
+FIRST_ROWS = 30      # of a long file: usually its imports
+LONGEST_ROW = 2000   # characters; a minified file is one row
 
 IMPORT_PATTERNS = [
     re.compile(r"^\s*import\s+.+$", re.MULTILINE),
@@ -189,38 +190,44 @@ def _surrounding_code(root: Path, files: list[str], parsed: ParsedDiff) -> str:
 
 
 def read_full_file(project_root: Optional[str], file_path: str) -> Optional[str]:
-    """Read full source file content for the repair agent."""
-    if not project_root:
-        return None
-    root = Path(project_root)
-    resolved = _resolve_file(root, file_path)
+    """The complete text of a project file, or None."""
+    resolved = _resolve_file(Path(project_root), file_path) if project_root else None
     if not resolved:
         return None
-    return _read_file_safe(resolved, max_lines=MAX_FILE_LINES)
-
-
-def read_file_slice(
-    project_root: Optional[str],
-    file_path: str,
-    line: int,
-    window: Optional[int] = None,
-) -> Optional[str]:
-    """Read ±window lines around a finding line."""
-    if not project_root or line <= 0:
-        return read_full_file(project_root, file_path)
-
-    window = window or int(get_setting("context_window_lines", 40))
-    root = Path(project_root)
-    resolved = _resolve_file(root, file_path)
-    if not resolved:
-        return None
-
     try:
-        lines = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+        return resolved.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        logger.debug(f"Could not read {resolved}: {e}")
         return None
 
-    start = max(0, line - window - 1)
-    end = min(len(lines), line + window)
-    numbered = [f"{i + 1:4d}| {lines[i]}" for i in range(start, end)]
-    return "\n".join(numbered)
+
+def around(text: str, lines: list[int], limit: int = MAX_FILE_CHARS) -> str:
+    """
+    A file for a prompt: all of it, or when it is long its first lines (the
+    imports) and as much as fits around `lines`. What is left out is marked.
+    """
+    rows = text.splitlines()
+    if len(text) <= limit and len(rows) <= MAX_FILE_LINES:
+        return text
+    rows = [row[:LONGEST_ROW] for row in rows]
+    centres = sorted({min(line, len(rows)) - 1 for line in lines if line > 0}) or [0]
+    order = [*centres, *range(min(FIRST_ROWS, len(rows)))]
+    order += [i for step in range(1, len(rows)) for c in centres for i in (c - step, c + step)]
+    keep: set[int] = set()
+    size = 0
+    for i in order:
+        if i in keep or not 0 <= i < len(rows):
+            continue
+        size += len(rows[i]) + 1
+        if size > limit:
+            break
+        keep.add(i)
+    out: list[str] = []
+    last = -1
+    for i in [*sorted(keep), len(rows)]:
+        if i > last + 1:
+            out.append(f"... (lines {last + 2} to {i} are not shown)")
+        if i < len(rows):
+            out.append(rows[i])
+        last = i
+    return "\n".join(out)

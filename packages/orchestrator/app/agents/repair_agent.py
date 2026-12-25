@@ -7,7 +7,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from app.context.context_builder import read_full_file
+from app.context.context_builder import around, read_full_file
 from app.context.diff_parser import ParsedDiff, format_hunks_for_file, parse_diff
 from app.integrations.llm_client import llm_client
 from app.models.agent_models import Finding, TokenUsage
@@ -64,7 +64,7 @@ def _build_user_message(
         parts.append("## Authoritative File Content (generate patch against THIS)")
         parts.append(f"### `{finding.file}`")
         parts.append("```")
-        parts.append(full_file)
+        parts.append(around(full_file, [f.line for f in [finding, *(related or [])]]))
         parts.append("```")
         parts.append("")
 

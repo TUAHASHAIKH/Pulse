@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
-from app.context.context_builder import read_full_file
+from app.context.context_builder import around, read_full_file
 from app.heal.git_code import HealError
 from app.heal.locate import locate
 from app.integrations.llm_client import llm_client
@@ -155,7 +155,8 @@ def _question(folder: Path, plan: TestPlan, error: LogError, file: str, path: st
         f"## Where your test is saved\n`{(prefix / path).as_posix()}`, run from the folder `{prefix.as_posix()}` with: {plan.command_for(path)}",
     ]
     for source in list(dict.fromkeys(sources))[:4]:
-        parts.append(f"## Source: `{source}`\n```\n{read_full_file(str(folder), source) or ''}\n```")
+        text = read_full_file(str(folder), source) or ""
+        parts.append(f"## Source: `{source}`\n```\n{around(text, [error.line] if source == file else [])}\n```")
     if example:
         shown = (prefix / example).as_posix()
         parts.append(f"## An existing test: `{shown}`\n```\n{(read_full_file(str(folder), shown) or '')[:6000]}\n```")
