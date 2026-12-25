@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -178,6 +179,11 @@ ESLINT_CONFIGS = (
     ".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json", ".eslintrc.yml", ".eslintrc.yaml",
 )
 ESLINT_SECURITY_RULES = {"no-eval", "no-implied-eval", "no-new-func"}
+# ESLint also says these about healthy code, when it isn't set up for React, TypeScript or
+# modern JavaScript. Mistakes in JavaScript are found by run_syntax, and TypeScript's own
+# parser is clearer: "'}' expected."
+ESLINT_SETUP = re.compile(
+    r"unexpected (token|keyword|reserved)|is reserved|sourceType|parserOptions|tsconfig|cannot (read|find)|babel", re.I)
 
 
 def _eslint_entry(root: Path) -> Path | None:
@@ -213,6 +219,9 @@ def run_eslint(files: list[Path], root: Path) -> tuple[list[StaticFinding], bool
         rel = _rel(report.get("filePath", ""), root)
         for msg in report.get("messages", []):
             rule = msg.get("ruleId") or ""
+            if msg.get("fatal") and ESLINT_SETUP.search(msg.get("message", "")):
+                logger.info(f"eslint can't read {rel}: {msg['message']}")
+                continue
             if msg.get("fatal"):
                 agent, category, severity, auto, conf = "code_quality", "syntax-error", Severity.CRITICAL, True, 0.97
             elif rule in ESLINT_SECURITY_RULES:

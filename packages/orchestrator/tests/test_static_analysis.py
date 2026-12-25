@@ -6,6 +6,7 @@ Fake credentials are assembled at runtime so no key-shaped literal is committed.
 """
 
 import importlib.util
+import json
 import shutil
 import time
 from pathlib import Path
@@ -243,3 +244,30 @@ def test_a_file_in_a_folder_that_begins_with_a_dash(tmp_path):
     root, _, changed, parsed = _project(tmp_path, {"-x/a b.py": (None, "import pickle\nprint(missing)\npickle.loads(input())\n")})
     found = {(f.tool, f.file, f.line) for f in run_static_analysis(changed, str(root), parsed).findings}
     assert {("ruff", "-x/a b.py", 2), ("bandit", "-x/a b.py", 3)} <= found
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="needs Node")
+@pytest.mark.parametrize("message, certain", [
+    # what ESLint says about healthy code when it isn't set up for it
+    ("Unexpected token <", False),
+    ("Unexpected token :", False),
+    ("The keyword 'interface' is reserved", False),
+    ("'import' and 'export' may appear only with 'sourceType: module'", False),
+    ("Cannot read file '/shop/tsconfig.json'.", False),
+    ('"parserOptions.project" has been provided for @typescript-eslint/parser.', False),
+    # what TypeScript says about broken code
+    ("Expression expected.", True),
+    ("'}' expected.", True),
+    ("Merge conflict marker encountered.", True),
+])
+def test_eslint_without_the_right_settings_reports_no_syntax_errors(tmp_path, message, certain):
+    """Every React or TypeScript file was a critical syntax error in such a project."""
+    entry = tmp_path / "node_modules" / "eslint" / "bin" / "eslint.js"
+    entry.parent.mkdir(parents=True)
+    (tmp_path / "eslint.config.js").write_text("")
+    file = tmp_path / "a.tsx"
+    file.write_text("const a = 1;\n")
+    report = [{"filePath": str(file), "messages": [{"ruleId": None, "fatal": True, "severity": 2, "line": 1, "message": f"Parsing error: {message}"}]}]
+    entry.write_text(f"console.log(JSON.stringify({json.dumps(report)}))")
+    findings, ran = tools.run_eslint([file], tmp_path)
+    assert ran and [f.auto_report for f in findings] == [True] * certain
