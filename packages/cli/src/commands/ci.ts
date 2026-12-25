@@ -145,6 +145,7 @@ async function startOrchestrator(projectRoot: string, port: number): Promise<Chi
   const venvPath = await ensureVenv(projectRoot);
   await installDeps(venvPath, join(paths.orchestratorDir, "requirements.txt"));
   const child = spawnOrchestrator({
+    projectRoot,
     orchestratorPort: port,
     dashboardPort: 0,
     venvPath,

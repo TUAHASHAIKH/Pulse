@@ -28,6 +28,7 @@ export interface PidInfo {
 const HOST = "127.0.0.1";
 
 export interface SpawnOptions {
+  projectRoot: string;
   orchestratorPort: number;
   dashboardPort: number;
   venvPath: string;
@@ -56,7 +57,8 @@ export function spawnOrchestrator(opts: SpawnOptions): ChildProcess {
       // On Windows, we need shell: false to use the venv binary directly
       env: {
         ...process.env,
-        PULSE_PROJECT_ROOT: process.cwd(),
+        PULSE_PROJECT_ROOT: opts.projectRoot,
+        ...(opts.dashboardPort ? { DASHBOARD_PORT: String(opts.dashboardPort) } : {}), // only this page may use Pulse
         // Ensure the venv's Python is used
         VIRTUAL_ENV: opts.venvPath,
         PATH: join(opts.venvPath, process.platform === "win32" ? "Scripts" : "bin") +

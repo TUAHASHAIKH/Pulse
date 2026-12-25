@@ -104,6 +104,7 @@ export async function startCommand(options: {
 
   // 5. Spawn processes
   const spawnOpts: SpawnOptions = {
+    projectRoot,
     orchestratorPort,
     dashboardPort,
     venvPath,

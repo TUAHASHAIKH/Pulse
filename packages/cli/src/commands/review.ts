@@ -444,6 +444,7 @@ async function autoStartPulse(
 
   // Spawn options
   const spawnOpts: SpawnOptions = {
+    projectRoot,
     orchestratorPort,
     dashboardPort,
     venvPath,
