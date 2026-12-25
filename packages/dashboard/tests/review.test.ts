@@ -72,7 +72,13 @@ describe("what the agents are doing", () => {
 test("the tokens of repairs count too, they are usually the larger part", () => {
   const used = (input_tokens: number, output_tokens: number) => ({ token_usage: { input_tokens, output_tokens } });
   const events = live("a", "review_started", ["review_completed", { results: [used(10, 1), {}], repair_results: [used(200, 20)] }], ["repair_completed", { repair: used(3000, 300) }], ["repair_completed", { error: "x" }]);
-  assert.deepEqual(tokensOf(events), { input: 3210, output: 321 });
+  assert.deepEqual(tokensOf(events), { input: 3210, output: 321, model: "" });
+});
+
+test("a repair on request also names the model that was used", () => {
+  const events = live("a", ["repair_completed", { repair: { token_usage: { input_tokens: 5, output_tokens: 1, model: "claude" } } }]);
+  assert.deepEqual(tokensOf(events), { input: 5, output: 1, model: "claude" });
+  assert.equal(tokensOf([]).model, "");
 });
 
 describe("the headline of a review", () => {

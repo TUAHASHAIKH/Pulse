@@ -325,9 +325,7 @@ export function usePulseSocket() {
 
   /* ─── Derived: Aggregate Metrics ─── */
   const metrics = useMemo(() => {
-    const { input: inputTokens, output: outputTokens } = tokensOf(events);
-    const agents = events.filter((e) => e.type === "review_completed").flatMap((e) => (e.payload.results ?? []) as AgentResult[]);
-    const model = agents.find((r) => r.token_usage?.model)?.token_usage.model;
+    const { input: inputTokens, output: outputTokens, model } = tokensOf(events);
 
     // Real repair counts from events
     const repairsSucceeded = events.filter((e) => e.type === "repair_succeeded").length;

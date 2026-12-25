@@ -117,7 +117,7 @@ export function OverviewView({
           <div className={ui.label}>Tokens this session</div>
           <div className={styles.statValue}>{metrics.totalTokens.toLocaleString()}</div>
           <div className={styles.statNote}>
-            {metrics.model ?? "No LLM calls yet"}
+            {metrics.model || "No LLM calls yet"}
             {metrics.totalTokens > 0 && ` · ${metrics.inputTokens.toLocaleString()} in / ${metrics.outputTokens.toLocaleString()} out`}
           </div>
         </div>
