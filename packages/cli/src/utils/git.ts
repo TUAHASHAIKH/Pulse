@@ -107,3 +107,10 @@ async function shortClone(root: string): Promise<string> {
   const short = (await git(root, "rev-parse", "--is-shallow-repository")).trim() === "true";
   return short ? " Only a part of the history is here: in GitHub Actions, give actions/checkout `fetch-depth: 0`." : "";
 }
+
+/** Reads "owner/repo#123", or the address of the pull request as the browser shows it. */
+export function pullRequest(text: string): { repo: string; pr_number: number } {
+  const match = text.trim().match(/^(?:https?:\/\/(?:www\.)?github\.com\/)?([\w.-]+\/[\w.-]+?)(?:#|\/pull\/)(\d+)(?:[/?#].*)?$/);
+  if (!match) throw new Error(`"${text}" is not a pull request. Use owner/repo#123, or its address on GitHub.`);
+  return { repo: match[1], pr_number: Number(match[2]) };
+}

@@ -23,7 +23,7 @@ import { join } from "node:path";
 import treeKill from "tree-kill";
 import type { ChildProcess } from "node:child_process";
 import { apiUrl, health, requestReview, type Finding, type Severity } from "../utils/api.js";
-import { changesSince, gitRoot, lastCommit, localChanges } from "../utils/git.js";
+import { changesSince, gitRoot, lastCommit, localChanges, pullRequest } from "../utils/git.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import { startOrchestrator } from "../utils/process.js";
 import { getCliVersion } from "../utils/version.js";
@@ -55,7 +55,10 @@ export async function ciReviewCommand(options: CiOptions): Promise<void> {
   let started: ChildProcess | null = null;
   let exitCode = 2;
   try {
-    const projectRoot = await gitRoot();
+    const projectRoot = await gitRoot().catch((err) => {
+      if (options.pr) return process.cwd(); // its code comes from GitHub
+      throw err;
+    });
     if (!(await health(port))) {
       log(`No orchestrator on :${port} — starting one for this review...`);
       started = await prepareAndStart(projectRoot, port);
@@ -119,9 +122,7 @@ export async function ciReviewCommand(options: CiOptions): Promise<void> {
 
 async function buildRequest(options: CiOptions, projectRoot: string): Promise<Record<string, unknown> | null> {
   if (options.pr) {
-    const m = options.pr.match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
-    if (!m) throw new Error(`--pr must look like owner/repo#123 (got "${options.pr}")`);
-    return { repo: m[1], pr_number: parseInt(m[2], 10), project_root: projectRoot };
+    return { ...pullRequest(options.pr), project_root: projectRoot };
   }
   // with nothing changed, as in most CI jobs, the last commit is reviewed
   const diff = options.base ? await changesSince(projectRoot, options.base)

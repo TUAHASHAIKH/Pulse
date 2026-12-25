@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { finding, orchestrator, pulse, repository, review, write } from "./helpers.js";
+import { finding, newFolder, orchestrator, pulse, repository, review, write } from "./helpers.js";
 
 /** Runs `pulse review …` in a repository with one changed line. */
 async function reviewing(answer: unknown, { status = 200, args = [] as string[] } = {}) {
@@ -58,6 +58,20 @@ describe("pulse review", { concurrency: 4 }, () => {
     assert.doesNotMatch(out, /looks g/);
     assert.equal(code, 0);
   });
+
+  for (const mode of ["", "--ci"]) {
+    test(`a pull request can be named by its address: pulse review ${mode}`, async () => {
+      const server = await orchestrator(review([{ agent_name: "security", findings: [] }]));
+      const ask = (pr: string) => pulse(["review", ...mode.split(" ").filter(Boolean), "--pr", pr, "--port", server.port], newFolder());
+      await ask("TUAHASHAIKH/practice-app#2");
+      await ask("https://github.com/TUAHASHAIKH/practice-app/pull/2/files");
+      const wrong = await ask("practice-app");
+      server.close();
+      assert.deepEqual(server.sent.map(({ body }) => [body.repo, body.pr_number]), Array(2).fill(["TUAHASHAIKH/practice-app", 2]));
+      assert.notEqual(wrong.code, 0);
+      assert.match(wrong.out, /not a pull request/);
+    });
+  }
 
   test("a finding says in which line it is, the worst first", async () => {
     const { out } = await reviewing(review([agent("security", [finding(), finding({ line: 3, severity: "critical", title: "Worse" })])]));

@@ -32,7 +32,7 @@ import {
   PULSE_RED,
 } from "../utils/ui.js";
 import { apiUrl, health, requestReview } from "../utils/api.js";
-import { gitRoot, localChanges, newFiles, pushedChanges } from "../utils/git.js";
+import { gitRoot, localChanges, newFiles, pullRequest, pushedChanges } from "../utils/git.js";
 import { resolvePaths } from "../utils/paths.js";
 import { showReview } from "../utils/results.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
@@ -132,18 +132,9 @@ export async function reviewCommand(options: {
   let body: Record<string, string | number>;
 
   if (options.pr) {
-    // Parse "owner/repo#123" format
-    const match = options.pr.match(/^(.+?)#(\d+)$/);
-    if (!match) {
-      printError(
-        'Invalid PR format. Use: pulse review --pr owner/repo#123'
-      );
-      process.exit(1);
-    }
-
-    const [, repo, prNumber] = match;
-    body = { repo, pr_number: parseInt(prNumber, 10), project_root: await gitRoot().catch(() => process.cwd()) };
-    printInfo(`Reviewing PR #${prNumber} on ${repo}`);
+    const pr = pullRequest(options.pr);
+    body = { ...pr, project_root: await gitRoot().catch(() => process.cwd()) };
+    printInfo(`Reviewing PR #${pr.pr_number} on ${pr.repo}`);
   } else {
     // Get diff from git
     const diffSpinner = createSpinner("Getting diff from git...");

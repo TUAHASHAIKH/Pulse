@@ -76,7 +76,7 @@ program
 program
   .command("review")
   .description("Trigger a code review")
-  .option("--pr <ref>", "Review a GitHub PR (format: owner/repo#123)")
+  .option("--pr <ref>", "Review a GitHub PR (owner/repo#123, or its address)")
   .option("--all", "Full repository audit — scan all source files, not just git diff")
   .option("--force", "Re-scan all files even if unchanged since last audit (use with --all)")
   .option("--push", "Pre-push gate: auto-start dashboard, review changes, confirm push")
