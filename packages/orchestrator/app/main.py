@@ -172,7 +172,7 @@ async def api_review(request: ReviewAPIRequest):
             project_root=project_root,
         )
 
-    return await run_review(review_request)
+    return await run_review(review_request.model_copy(update={"review_id": request.review_id}))
 
 
 @app.post("/api/review/full", response_model=ReviewAPIResponse, tags=["Review"])
@@ -186,7 +186,7 @@ async def api_full_audit(request: FullAuditAPIRequest = FullAuditAPIRequest()):
     Files are batched to fit within LLM context limits, and each batch
     runs through the full LangGraph multi-agent pipeline.
     """
-    return await full_audit.run_full_audit(request.force)
+    return await full_audit.run_full_audit(request.force, request.review_id)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])

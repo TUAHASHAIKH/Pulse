@@ -151,7 +151,7 @@ async def run_review(request: ReviewRequest) -> ReviewAPIResponse:
         review_id, status="cancelled", request=done.get("request", request),
         started_at=done.get("started_at", started_at),
         results=done.get("results", ()), repair_results=done.get("repair_results", ()),
-        message="Cancelled from the dashboard",
+        message="Cancelled before it was done",
     )
     return ReviewAPIResponse(
         status="cancelled",

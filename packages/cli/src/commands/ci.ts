@@ -22,7 +22,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import treeKill from "tree-kill";
 import type { ChildProcess } from "node:child_process";
-import { apiUrl, health, postJson, type Finding, type Review, type Severity } from "../utils/api.js";
+import { apiUrl, health, requestReview, type Finding, type Severity } from "../utils/api.js";
 import { changesSince, gitRoot, lastCommit, localChanges } from "../utils/git.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import { startOrchestrator } from "../utils/process.js";
@@ -68,7 +68,7 @@ export async function ciReviewCommand(options: CiOptions): Promise<void> {
       return;
     }
 
-    const data = await postJson<Review>(`${apiUrl(port)}/api/review`, body);
+    const data = await requestReview(`${apiUrl(port)}/api/review`, body);
 
     if (options.json) {
       await writeFile(options.json, JSON.stringify(data, null, 2), "utf-8");

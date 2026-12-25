@@ -6,12 +6,13 @@ import os
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app import history_store, settings_store
+from app import history_store, main, settings_store
 from app.agents import on_demand_repair, review_runner
 from app.integrations import llm_cache
 from app.models.agent_models import (
-    AgentResult, Finding, RepairResult, RepairStatus, ReviewRequest, ReviewSource, Severity,
+    AgentResult, Finding, RepairResult, RepairStatus, ReviewAPIResponse, ReviewRequest, ReviewSource, Severity,
 )
 
 
@@ -130,6 +131,19 @@ def test_find_uses_global_finding_index(pulse_dir):
 def test_start_repair_unknown_review(pulse_dir):
     started, message = on_demand_repair.start_repair("nope", 0)
     assert not started and "not found" in message
+
+
+@pytest.mark.parametrize("path", ["/api/review", "/api/review/full"])
+def test_who_asks_for_a_review_can_name_it(monkeypatch, path):
+    """With the name, `pulse review` can cancel it on Ctrl+C."""
+    async def answer(*args):
+        review_id = args[1] if path.endswith("full") else args[0].review_id
+        return ReviewAPIResponse(review_id=review_id)
+    monkeypatch.setattr(main, "run_review", answer)
+    monkeypatch.setattr(main.full_audit, "run_full_audit", answer)
+    ask = lambda name: TestClient(main.app).post(path, json={"diff": "x", "review_id": name})
+    assert ask("0a1b2c3d").json()["review_id"] == "0a1b2c3d"
+    assert ask("../../../x").status_code == 422
 
 
 def test_cancel_review_stops_the_run_and_saves_it(pulse_dir, monkeypatch):

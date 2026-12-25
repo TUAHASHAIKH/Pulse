@@ -31,7 +31,7 @@ import {
   PULSE_DIM,
   PULSE_RED,
 } from "../utils/ui.js";
-import { apiUrl, health, postJson, type Review } from "../utils/api.js";
+import { apiUrl, health, requestReview } from "../utils/api.js";
 import { gitRoot, localChanges, newFiles, pushedChanges } from "../utils/git.js";
 import { resolvePaths } from "../utils/paths.js";
 import { showReview } from "../utils/results.js";
@@ -93,7 +93,7 @@ export async function reviewCommand(options: {
     auditSpinner.start();
 
     try {
-      const data = await postJson<Review>(`${baseUrl}/api/review/full`, { force: options.force || false });
+      const data = await requestReview(`${baseUrl}/api/review/full`, { force: options.force || false });
 
       if (data.status === "error") {
         auditSpinner.fail(`Audit failed: ${data.message}`);
@@ -176,7 +176,7 @@ export async function reviewCommand(options: {
   reviewSpinner.start();
 
   try {
-    const data = await postJson<Review>(`${baseUrl}/api/review`, body);
+    const data = await requestReview(`${baseUrl}/api/review`, body);
 
     if (data.status === "error") {
       reviewSpinner.fail(`Review failed: ${data.message}`);
@@ -296,7 +296,7 @@ async function handlePushReview(
   let totalFindings = 0;
 
   try {
-    const data = await postJson<Review>(`${baseUrl}/api/review`, { diff, project_root: projectRoot });
+    const data = await requestReview(`${baseUrl}/api/review`, { diff, project_root: projectRoot });
 
     if (data.status === "error") {
       reviewSpinner.fail(`Review failed: ${data.message}`);

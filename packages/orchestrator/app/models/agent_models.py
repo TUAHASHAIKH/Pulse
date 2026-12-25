@@ -369,6 +369,11 @@ class ReviewAPIRequest(BaseModel):
         default=None,
         description="Project root path for enriched context (defaults to auto-detect)",
     )
+    review_id: Optional[str] = Field(
+        default=None,
+        pattern="^[0-9a-f]{8}$",  # it becomes a file name
+        description="Id for this review, to be able to cancel it (default: a new one)",
+    )
 
 
 class ReviewAPIResponse(BaseModel):
@@ -390,6 +395,11 @@ class FullAuditAPIRequest(BaseModel):
     force: bool = Field(
         default=False,
         description="If True, re-scan all files even if unchanged since last audit"
+    )
+    review_id: Optional[str] = Field(
+        default=None,
+        pattern="^[0-9a-f]{8}$",  # it becomes a file name
+        description="Id for this review, to be able to cancel it (default: a new one)",
     )
 
 

@@ -2,6 +2,7 @@
  * Pulse CLI — Requests to the Orchestrator
  */
 
+import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 
 export type Severity = "critical" | "warning" | "info";
@@ -72,7 +73,7 @@ function reason(status: number, text: string): string {
  * after 5 minutes, and a review with repairs can take longer. Any answer but a
  * good one is an error, so it can't be mistaken for a review without findings.
  */
-export function postJson<T>(url: string, body: unknown): Promise<T> {
+function postJson<T>(url: string, body: unknown): Promise<T> {
   const data = JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const req = request(url, {
@@ -96,4 +97,26 @@ export function postJson<T>(url: string, body: unknown): Promise<T> {
     req.on("error", reject);
     req.end(data);
   });
+}
+
+/**
+ * Asks for a review and waits for it. Ctrl+C stops it in the orchestrator too:
+ * a review that nobody waits for any more would still cost AI credit.
+ */
+export async function requestReview(url: string, body: object): Promise<Review> {
+  const id = randomUUID().slice(0, 8);
+  let stopping = false;
+  const stop = async () => {
+    stopping = true;
+    await fetch(new URL(`/api/review/${id}/cancel`, url), { method: "POST", signal: AbortSignal.timeout(5000) }).catch(() => {});
+    console.log("\n  Review cancelled.");
+    process.exit(130);
+  };
+  process.once("SIGINT", stop).once("SIGTERM", stop);
+  try {
+    const review = await postJson<Review>(url, { ...body, review_id: id });
+    return stopping ? new Promise(() => {}) : review; // `stop` has the last word
+  } finally {
+    process.off("SIGINT", stop).off("SIGTERM", stop);
+  }
 }

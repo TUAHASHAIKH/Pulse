@@ -42,7 +42,7 @@ def _problems(response: ReviewAPIResponse) -> list[str]:
     return [f"{r.agent_name}: {r.error}" for r in response.results if r.error]
 
 
-async def run_full_audit(force: bool = False) -> ReviewAPIResponse:
+async def run_full_audit(force: bool = False, review_id: str | None = None) -> ReviewAPIResponse:
     """Files that did not change since they were last reviewed are skipped, unless `force`."""
     root = get_project_root() or str(Path.cwd())
     files, stats = await asyncio.to_thread(state_tracker.get_files_needing_scan, root, force_full=force)
@@ -62,7 +62,7 @@ async def run_full_audit(force: bool = False) -> ReviewAPIResponse:
 
     state = state_tracker.load_state()
     state_tracker.forget_missing_files(state, root)
-    review_id = str(uuid.uuid4())[:8]
+    review_id = review_id or str(uuid.uuid4())[:8]
     results: list[AgentResult] = []
     repairs: list[RepairResult] = []
     problems: list[str] = []
