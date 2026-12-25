@@ -18,15 +18,15 @@ conflict. A conflicting fix can be regenerated against the current code
 from __future__ import annotations
 
 import shutil
-import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
-from app.agents.fix_applicator import _clean_patch, _parse_patch_hunks, apply_locally
+from app.agents.fix_applicator import apply_locally
 from app.models.agent_models import RepairResult
 from app.utils.logger import setup_logger
+from app.validation import patches
 
 logger = setup_logger("pulse.fix.batch")
 
@@ -62,34 +62,7 @@ class BatchResult:
 
 
 def touched_files(patch: str) -> list[str]:
-    return list(_parse_patch_hunks(_clean_patch(patch)).keys())
-
-
-def _safe_path(root: Path, rel: str) -> Optional[Path]:
-    """The file inside root, or None if the path would leave it."""
-    target = (root / rel).resolve()
-    try:
-        target.relative_to(root.resolve())
-    except ValueError:
-        return None
-    return target
-
-
-def _already_applied(patch: str, cwd: Path) -> bool:
-    """True if reversing the patch would apply cleanly, i.e. it is already in the files."""
-    with tempfile.NamedTemporaryFile("w", suffix=".patch", delete=False, encoding="utf-8") as f:
-        f.write(_clean_patch(patch))
-        name = f.name
-    try:
-        res = subprocess.run(
-            ["git", "apply", "-R", "--check", "--ignore-space-change", "--ignore-whitespace", name],
-            cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-        )
-        return res.returncode == 0
-    except Exception:
-        return False
-    finally:
-        Path(name).unlink(missing_ok=True)
+    return [c.path for c in patches.parse(patch)]
 
 
 def _outcome(r: RepairResult, status: str, message: str = "") -> PatchOutcome:
@@ -141,7 +114,7 @@ async def apply_all(
         originals: dict[str, bytes] = {}
         for r in chosen:
             for rel in touched_files(r.patch):
-                src = _safe_path(root, rel)
+                src = patches.inside(root, rel)
                 if src is None or rel in originals or not src.is_file():
                     continue
                 dst = staging / rel
@@ -156,7 +129,7 @@ async def apply_all(
             if missing:
                 outcomes.append(_outcome(r, "conflict", f"File not found: {', '.join(missing)}"))
                 continue
-            if _already_applied(r.patch, staging):
+            if patches.is_applied(r.patch, staging):
                 outcomes.append(_outcome(r, "already_applied", "Already in your files"))
                 continue
             res = await apply_locally(r.patch, str(staging))
@@ -189,14 +162,14 @@ async def apply_all(
         written: list[str] = []
         try:
             for rel in changed:
-                target = _safe_path(root, rel)
+                target = patches.inside(root, rel)
                 if target is None:
                     continue
                 target.write_bytes((staging / rel).read_bytes())
                 written.append(rel)
         except OSError as e:
             for rel in written:  # put back what was already written
-                target = _safe_path(root, rel)
+                target = patches.inside(root, rel)
                 if target is not None:
                     target.write_bytes(originals[rel])
             return BatchResult(False, False, f"Could not write {rel}: {e}. Nothing was changed.", outcomes)

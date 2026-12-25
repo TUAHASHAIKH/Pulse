@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional
 
-from app.agents.fix_applicator import _apply_patch_python_fallback
 from app.integrations.pr_snapshot import extract_archive
+from app.validation.patches import DoesNotFit, fit
 
 _COMMIT = re.compile(r"[0-9a-fA-F]{7,64}")
 DIFF_LIMIT = 12_000
@@ -110,10 +110,13 @@ def create_branch(code: ReleaseCode, name: str, patch: str, message: str, new_fi
 
 def _apply_loosely(code: ReleaseCode, patch: str, env: dict) -> None:
     """For a patch whose line numbers are off, which the sandbox accepts as well."""
-    ok, files, why = _apply_patch_python_fallback(patch, str(code.folder))
-    if not ok or not files:
-        raise HealError(f"The fix does not fit the code that crashed: {why}")
-    for file in files:
+    try:
+        contents = fit(patch, code.folder).contents
+    except DoesNotFit as e:
+        raise HealError(f"The fix does not fit the code that crashed: {e}") from e
+    for file, content in contents.items():
+        (code.folder / file).parent.mkdir(parents=True, exist_ok=True)
+        (code.folder / file).write_bytes(content)
         entry = _git(code.repo, "ls-files", "--stage", "--", file, env=env)
         mode = entry.split()[0] if entry else "100644"
         blob = _git(code.repo, "hash-object", "-w", str(code.folder / file))
