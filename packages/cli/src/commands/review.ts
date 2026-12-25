@@ -25,18 +25,15 @@ import {
   printInfo,
   printWarning,
   createSpinner,
-  printReviewSummary,
   printGuidanceBox,
   dashboardUrl,
   printShutdown,
   PULSE_CYAN,
   PULSE_DIM,
-  PULSE_AMBER,
-  PULSE_GREEN,
   PULSE_RED,
-  PULSE_GRAY,
 } from "../utils/ui.js";
 import { postJson, type Review } from "../utils/api.js";
+import { showReview } from "../utils/results.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import {
   spawnOrchestrator,
@@ -118,54 +115,7 @@ export async function reviewCommand(options: {
         auditSpinner.succeed(`Audit complete (ID: ${data.review_id})`);
       }
 
-      // Display results
-      const results = data.results || [];
-
-      if (results.length === 0) {
-        printSuccess("No findings — your codebase looks good! 🎉");
-        return;
-      }
-
-      // Use styled review summary
-      const auditFindings = results.map(r => ({
-        label: r.agent_name.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-        count: r.findings.length,
-        icon: r.error ? "⚠️" : r.findings.length === 0 ? "✅" : "🟡",
-      }));
-      for (const r of results) {
-        if (r.error) printWarning(`${r.agent_name} agent did not complete: ${r.error}`);
-      }
-      let auditTotal = 0;
-      let auditSev = { critical: 0, warning: 0, info: 0 };
-      for (const r of results) {
-        for (const f of r.findings) {
-          auditTotal++;
-          if (f.severity === "critical") auditSev.critical++;
-          else if (f.severity === "warning") auditSev.warning++;
-          else auditSev.info++;
-        }
-      }
-      printReviewSummary(auditFindings, 0, auditTotal, auditSev);
-
-      // Detailed findings
-      for (const agentResult of results) {
-        if (agentResult.findings.length === 0) continue;
-
-        console.log();
-        console.log("  " + PULSE_CYAN("▸") + " " + chalk.bold.white(agentResult.agent_name));
-
-        for (const finding of agentResult.findings) {
-          const severityColor =
-            finding.severity === "critical" ? PULSE_RED
-              : finding.severity === "warning" ? PULSE_AMBER
-              : chalk.blue;
-
-          const badge = severityColor(` ${finding.severity.toUpperCase()} `);
-          console.log(`    ${badge} ${chalk.white(finding.title)}`);
-          console.log(`         ${PULSE_DIM(finding.file)}`);
-          console.log(`         ${PULSE_GRAY(finding.explanation)}`);
-        }
-      }
+      showReview(data);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       auditSpinner.fail(`Audit request failed: ${message}`);
@@ -248,54 +198,7 @@ export async function reviewCommand(options: {
 
     reviewSpinner.succeed(`Review complete (ID: ${data.review_id})`);
 
-    // 4. Display results
-    const results = data.results || [];
-
-    if (results.length === 0) {
-      printSuccess("No findings — your code looks good! 🎉");
-      return;
-    }
-
-    // Use styled review summary
-    const diffFindings = results.map(r => ({
-      label: r.agent_name.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-      count: r.findings.length,
-      icon: r.error ? "⚠️" : r.findings.length === 0 ? "✅" : "🟡",
-    }));
-    for (const r of results) {
-      if (r.error) printWarning(`${r.agent_name} agent did not complete: ${r.error}`);
-    }
-    let diffTotal = 0;
-    let diffSev = { critical: 0, warning: 0, info: 0 };
-    for (const r of results) {
-      for (const f of r.findings) {
-        diffTotal++;
-        if (f.severity === "critical") diffSev.critical++;
-        else if (f.severity === "warning") diffSev.warning++;
-        else diffSev.info++;
-      }
-    }
-    printReviewSummary(diffFindings, 0, diffTotal, diffSev);
-
-    // Detailed findings
-    for (const agentResult of results) {
-      if (agentResult.findings.length === 0) continue;
-
-      console.log();
-      console.log("  " + PULSE_CYAN("▸") + " " + chalk.bold.white(agentResult.agent_name));
-
-      for (const finding of agentResult.findings) {
-        const severityColor =
-          finding.severity === "critical" ? PULSE_RED
-            : finding.severity === "warning" ? PULSE_AMBER
-            : chalk.blue;
-
-        const badge = severityColor(` ${finding.severity.toUpperCase()} `);
-        console.log(`    ${badge} ${chalk.white(finding.title)}`);
-        console.log(`         ${PULSE_DIM(finding.file)}`);
-        console.log(`         ${PULSE_GRAY(finding.explanation)}`);
-      }
-    }
+    showReview(data);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     reviewSpinner.fail(`Review request failed: ${message}`);
@@ -397,9 +300,6 @@ async function handlePushReview(
   reviewSpinner.start();
 
   let totalFindings = 0;
-  let criticalCount = 0;
-  let warningCount = 0;
-  let infoCount = 0;
 
   try {
     const data = await postJson<Review>(`${baseUrl}/api/review`, { diff, project_root: projectRoot });
@@ -415,39 +315,10 @@ async function handlePushReview(
       process.exit(0);
     }
 
-    const results = data.results || [];
-    const repairs = data.repair_results || [];
-    const successfulRepairs = repairs.filter(r => r.status === "succeeded").length;
-
-    // Count findings by severity
-    for (const agentResult of results) {
-      for (const finding of agentResult.findings) {
-        totalFindings++;
-        if (finding.severity === "critical") criticalCount++;
-        else if (finding.severity === "warning") warningCount++;
-        else infoCount++;
-      }
-    }
-
     reviewSpinner.succeed(`Review complete`);
 
     // ── Step 6: Print summary using styled box ──
-    const pushFindings = results.map(r => ({
-      label: r.agent_name.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-      count: r.findings.length,
-      icon: r.error ? "⚠️" : r.findings.length === 0 ? "✅" : "🟡",
-    }));
-    for (const r of results) {
-      if (r.error) printWarning(`${r.agent_name} agent did not complete: ${r.error}`);
-    }
-
-    printReviewSummary(
-      pushFindings,
-      successfulRepairs,
-      totalFindings,
-      { critical: criticalCount, warning: warningCount, info: infoCount }
-    );
-
+    totalFindings = showReview(data, true);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     reviewSpinner.fail(`Review failed: ${message}`);

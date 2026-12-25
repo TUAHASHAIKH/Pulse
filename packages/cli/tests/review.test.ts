@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { finding, orchestrator, pulse, repository, review, write } from "./helpers.js";
 
 /** Runs `pulse review …` in a repository with one changed line. */
@@ -14,23 +14,48 @@ async function reviewing(answer: unknown, { status = 200, args = [] as string[] 
   }
 }
 
-for (const args of [[], ["--ci"], ["--all"]]) {
-  test(`an error of the server is not a clean review: pulse review ${args.join(" ")}`, async () => {
-    const refused = await reviewing({ detail: [{ msg: "Field required", loc: ["body", "diff"] }] }, { status: 422, args });
-    assert.match(refused.out, /Field required/);
-    assert.doesNotMatch(refused.out, /looks g|no findings/i);
-    assert.equal(refused.code, args[0] === "--ci" ? 2 : 1);
+describe("pulse review", { concurrency: 4 }, () => {
+  for (const args of [[], ["--ci"], ["--all"]]) {
+    test(`an error of the server is not a clean review: pulse review ${args.join(" ")}`, async () => {
+      const refused = await reviewing({ detail: [{ msg: "Field required", loc: ["body", "diff"] }] }, { status: 422, args });
+      assert.match(refused.out, /Field required/);
+      assert.doesNotMatch(refused.out, /looks g|no findings/i);
+      assert.equal(refused.code, args[0] === "--ci" ? 2 : 1);
+    });
+  }
+
+  test("a server that breaks is not a clean review", async () => {
+    const broken = await reviewing("Internal Server Error", { status: 500, args: ["--ci"] });
+    assert.match(broken.out, /HTTP 500/);
+    assert.equal(broken.code, 2);
   });
-}
 
-test("a server that breaks is not a clean review", async () => {
-  const broken = await reviewing("Internal Server Error", { status: 500, args: ["--ci"] });
-  assert.match(broken.out, /HTTP 500/);
-  assert.equal(broken.code, 2);
-});
+  test("a cancelled review does not pass in CI", async () => {
+    const { code, out } = await reviewing({ status: "cancelled", results: [] }, { args: ["--ci"] });
+    assert.match(out, /cancelled/i);
+    assert.equal(code, 2);
+  });
 
-test("a cancelled review does not pass in CI", async () => {
-  const { code, out } = await reviewing({ status: "cancelled", results: [] }, { args: ["--ci"] });
-  assert.match(out, /cancelled/i);
-  assert.equal(code, 2);
+  const agent = (agent_name: string, findings: unknown[] = [], error: string | null = null) => ({ agent_name, findings, error });
+
+  test("a review in which an agent failed is not called clean", async () => {
+    const { code, out } = await reviewing(review([agent("security", [], "Your anthropic key was refused."), agent("quality")]));
+    assert.match(out, /key was refused/);
+    assert.match(out, /Security +did not finish/);
+    assert.doesNotMatch(out, /looks g/);
+    assert.equal(code, 0);
+  });
+
+  test("a review in which every agent failed is a failed command", async () => {
+    const { code, out } = await reviewing(review([agent("security", [], "no credit left"), agent("quality", [], "no credit left")]));
+    assert.match(out, /nothing was reviewed/i);
+    assert.equal(code, 1);
+  });
+
+  test("a change that no agent looked at is not praised", async () => {
+    const { code, out } = await reviewing(review([]));
+    assert.match(out, /nothing to review/i);
+    assert.doesNotMatch(out, /looks g/);
+    assert.equal(code, 0);
+  });
 });

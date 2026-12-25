@@ -253,24 +253,27 @@ export function printStatusTable(items: { label: string; status: string; detail?
 // ─── Review Summary Box ───
 
 export function printReviewSummary(
-  findings: { label: string; count: number; icon: string }[],
+  agents: { label: string; count: number; failed: boolean }[],
   repairs: number,
-  totalFindings: number,
   severity: { critical: number; warning: number; info: number }
 ): void {
   const width = 50;
+  const totalFindings = severity.critical + severity.warning + severity.info;
+  const incomplete = agents.some((agent) => agent.failed);
 
   console.log();
   console.log("  " + boxTop("REVIEW RESULTS", width));
 
   // Per-agent rows
-  for (const f of findings) {
-    const countColor = f.count === 0 ? PULSE_GREEN : PULSE_AMBER;
+  for (const agent of agents) {
+    const icon = agent.failed ? "⚠️" : agent.count === 0 ? "✅" : "🟡";
+    const issues = `${agent.count} issue${agent.count !== 1 ? "s" : ""}`;
     console.log(
       "  " + PULSE_DIM(BOX.v) + "  " +
-      f.icon + " " +
-      PULSE_GRAY(f.label.padEnd(16)) +
-      countColor(`${f.count} issue${f.count !== 1 ? "s" : ""}`)
+      icon + " " +
+      PULSE_GRAY(agent.label.padEnd(16)) +
+      (agent.failed ? PULSE_AMBER(agent.count ? `${issues}, did not finish` : "did not finish")
+        : (agent.count === 0 ? PULSE_GREEN : PULSE_AMBER)(issues))
     );
   }
 
@@ -288,7 +291,12 @@ export function printReviewSummary(
   console.log("  " + boxMid(width));
 
   // Totals
-  if (totalFindings === 0) {
+  if (totalFindings === 0 && incomplete) {
+    console.log(
+      "  " + PULSE_DIM(BOX.v) + "  " +
+      PULSE_AMBER("⚠  No issues found, but the review is not complete")
+    );
+  } else if (totalFindings === 0) {
     console.log(
       "  " + PULSE_DIM(BOX.v) + "  " +
       PULSE_GREEN("✔  No issues found — your code looks great! 🎉")
@@ -302,7 +310,7 @@ export function printReviewSummary(
     console.log(
       "  " + PULSE_DIM(BOX.v) + "  " +
       chalk.bold.white(`📋 ${totalFindings} total`) + PULSE_DIM("  ") +
-      parts.join(PULSE_DIM(" · "))
+      parts.join(PULSE_DIM(" · ")) + (incomplete ? PULSE_AMBER("  (not complete)") : "")
     );
   }
 
