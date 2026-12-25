@@ -6,7 +6,15 @@ import { ensureVenv, findPython, installDeps } from "../src/utils/python.js";
 import { git, repository, write } from "./helpers.js";
 
 test("Python is found with its version", async () => {
-  assert.match((await findPython()).version, /^3\.1[1-9]\.\d+$/);
+  assert.match((await findPython()).version, /^3\.1[1-3]\.\d+$/);
+});
+
+test("a Python that Pulse's packages were never built for is passed over", async () => {
+  const says = (version: string) => [process.execPath, "-e", `console.log("${version}")`, "--"];
+  const none = ["no-such-python"];
+  assert.equal((await findPython([none, says("3.15.1"), says("3.10.9"), says("3.12.4")])).version, "3.12.4");
+  await assert.rejects(findPython([says("3.15.1"), none, says("3.15.1")]), /3\.11, 3\.12 or 3\.13.*has 3\.15\.1\.\n/);
+  await assert.rejects(findPython([none]), /3\.11, 3\.12 or 3\.13.*not found/);
 });
 
 test("the Python environment repairs itself", async () => {

@@ -1,6 +1,6 @@
 /**
  * Pulse CLI — System Prerequisite Checks
- *To validate that the system has all the necessary dependencies and configurations to run Pulse, this module provides a set of checks. It ensures that Python 3.11+, Docker (optional), required ports, and configuration files are present and accessible.
+ *To validate that the system has all the necessary dependencies and configurations to run Pulse, this module provides a set of checks. It ensures that Python, Docker (optional), required ports, and configuration files are present and accessible.
  * Validates that everything needed to run Pulse is available
  * before attempting to start. Provides clear, actionable errors.
  */
@@ -24,7 +24,7 @@ const run = promisify(execFile);
 // ─── Individual Checks ───
 
 /**
- * Check that Python 3.11+ is installed and accessible.
+ * Check that a suitable Python is installed and accessible.
  */
 export async function checkPython(): Promise<boolean> {
   try {

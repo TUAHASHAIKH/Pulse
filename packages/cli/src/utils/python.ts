@@ -16,25 +16,30 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 
 const CANDIDATES = process.platform === "win32"
-  ? [["python"], ["python3"], ["py", "-3"]]
+  ? [["python"], ["python3"], ["py", "-3"], ["py", "-3.13"], ["py", "-3.12"], ["py", "-3.11"]]
   : [["python3"], ["python"], ["python3.13"], ["python3.12"], ["python3.11"]];
 
 // ─── Find Python ───
 
-/** The first Python 3.11+ on this computer: how to start it, and its version. */
-export async function findPython(): Promise<{ command: string; args: string[]; version: string }> {
-  for (const [command, ...args] of CANDIDATES) {
+/** Later ones can't install the packages in requirements.txt: pydantic 2.11 was never built for them. */
+export const PYTHONS = "Python 3.11, 3.12 or 3.13";
+
+/** The first suitable Python on this computer: how to start it, and its version. */
+export async function findPython(candidates = CANDIDATES): Promise<{ command: string; args: string[]; version: string }> {
+  const others = new Set<string>();
+  for (const [command, ...args] of candidates) {
     try {
       const { stdout } = await run(command, [...args, "-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"], { windowsHide: true });
       const [major, minor] = stdout.trim().split(".").map(Number);
-      if (major === 3 && minor >= 11) return { command, args, version: stdout.trim() };
+      if (major === 3 && minor >= 11 && minor <= 13) return { command, args, version: stdout.trim() };
+      others.add(stdout.trim());
     } catch {
-      // This candidate doesn't exist or failed — try next
+      // This candidate doesn't exist or failed: try the next one
     }
   }
   throw new Error(
-    "Python 3.11+ is required but was not found.\n" +
-    "  Install it from: https://www.python.org/downloads/\n" +
+    `Pulse needs ${PYTHONS}, ${others.size ? `and this computer has ${[...others].join(" and ")}` : "which was not found"}.\n` +
+    "  Install Python 3.13 from: https://www.python.org/downloads/ (it can stay next to another version)\n" +
     "  Make sure it's in your PATH."
   );
 }
@@ -59,7 +64,7 @@ export async function ensureVenv(projectRoot: string): Promise<string> {
   const venvPath = join(pulseDir, ".venv");
   if (existsSync(getVenvPython(venvPath))) {
     try {
-      await run(getVenvPython(venvPath), ["-c", "import pip"], { windowsHide: true });
+      await run(getVenvPython(venvPath), ["-c", "import pip, sys; sys.exit(sys.version_info[:2] > (3, 13))"], { windowsHide: true });
       return venvPath;
     } catch {
       // doesn't work any more

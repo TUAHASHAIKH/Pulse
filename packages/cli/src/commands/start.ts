@@ -20,7 +20,7 @@ import {
   createSpinner,
   PULSE_DIM,
 } from "../utils/ui.js";
-import { ensureVenv, installDeps } from "../utils/python.js";
+import { ensureVenv, installDeps, PYTHONS } from "../utils/python.js";
 import { resolvePaths } from "../utils/paths.js";
 import { runAllChecks } from "../utils/prereqs.js";
 import {
@@ -50,7 +50,7 @@ export async function startCommand(options: {
   const checks = await runAllChecks(projectRoot, orchestratorPort, dashboardPort);
 
   if (!checks.python) {
-    printError("Cannot start without Python 3.11+. Aborting.");
+    printError(`Cannot start without ${PYTHONS}. Aborting.`);
     process.exit(1);
   }
 
