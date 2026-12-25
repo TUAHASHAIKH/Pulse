@@ -3,14 +3,18 @@ what a delivered fix is allowed to touch, and which files a repeated audit reads
 
 import asyncio
 import base64
-import io
+import sys
 import tarfile
+import threading
+import types
 
 import httpx
+import pytest
 
 from app import state_tracker
 from app.agents import fix_applicator
 from app.sandbox.docker_runner import DockerRunner
+from app.sandbox.test_plan import plan_tests
 
 PATCH = "--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,1 @@\n-x = eval(y)\n+x = int(y)\n"
 
@@ -25,7 +29,7 @@ class FakeContainer:
         pass
 
     def put_archive(self, path, data):
-        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        with tarfile.open(fileobj=data) as tar:
             self.files = tar.getnames()
 
 
@@ -63,6 +67,59 @@ def test_sandbox_copy_leaves_out_pulse_config_and_heavy_folders(monkeypatch, tmp
         path.write_text("x", encoding="utf-8")
     _, files = _sandbox(monkeypatch, tmp_path)
     assert files == ["app.py"]
+
+
+class SlowDocker:
+    """Notes every call that would freeze the server: Docker can take a minute to answer."""
+
+    id = short_id = "abc"
+    labels = {}
+
+    def __init__(self, broken=False):
+        self.on_the_event_loop, self.broken = [], broken
+
+    def __getattr__(self, name):
+        if name in ("images", "containers"):
+            return self
+
+        def call(*args, **kwargs):
+            if threading.current_thread() is threading.main_thread():
+                self.on_the_event_loop.append(name)
+            if name == "exec_run":
+                if self.broken:
+                    raise ConnectionError("Docker went away")
+                return types.SimpleNamespace(exit_code=0, output=b"PULSE_NOT_INSTALLED left-pad")
+            return [] if name == "list" else self
+        return call
+
+
+def _docker(monkeypatch, client):
+    monkeypatch.setitem(sys.modules, "docker", types.SimpleNamespace(from_env=lambda: client.connect() and client))
+    return DockerRunner()
+
+
+def test_the_server_goes_on_while_docker_works(monkeypatch, tmp_path):
+    client = SlowDocker()
+    runner = _docker(monkeypatch, client)
+    (tmp_path / "requirements.txt").write_text("requests\n")
+
+    async def everything():
+        assert await runner.is_available()
+        plan = plan_tests(str(tmp_path), "app.py")
+        image, problem = await runner.prepare(plan)
+        box = await runner.create_sandbox(str(tmp_path), image)
+        assert await runner.apply_patch(box, PATCH) and (await runner.run_tests(box, "pytest")).passed
+        await runner.cleanup(box)
+
+    monkeypatch.setattr(client, "attrs", {}, raising=False)
+    asyncio.run(everything())
+    assert client.on_the_event_loop == []
+
+
+@pytest.mark.parametrize("step", [lambda runner: runner.apply_patch("abc", PATCH), lambda runner: runner.run_tests("abc", "pytest")])
+def test_a_docker_error_is_not_reported_as_a_bad_fix(monkeypatch, step):
+    with pytest.raises(ConnectionError):
+        asyncio.run(step(_docker(monkeypatch, SlowDocker(broken=True))))
 
 
 class FakeGitHub:
