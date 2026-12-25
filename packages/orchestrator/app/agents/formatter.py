@@ -1,13 +1,9 @@
 """
 Pulse Orchestrator — Agent Result Formatter
 
-Converts an AgentResult into formatted Markdown for different outputs:
-  - GitHub PR comments
-  - Terminal output (CLI)
-  - Dashboard display
-
-Each agent's findings are formatted the same way — consistent
-experience regardless of which agent produced them.
+Writes the GitHub PR comment for a review. Each agent's findings are formatted
+the same way, regardless of which agent produced them. (The command line and
+the dashboard show the structured results themselves.)
 """
 
 import re
@@ -236,38 +232,5 @@ def _format_repair_section(repair_results: list[RepairResult]) -> str:
         for repair in repairs:
             reason = " ".join((repair.error or "Unknown error").split())  # one line, or the list breaks
             lines.append(f"- {icon} {plain(repair.finding_title)} ({repair.finding_file}): {plain(reason[:300])}")
-
-    return "\n".join(lines)
-
-
-def format_as_terminal(results: list[AgentResult]) -> str:
-    """
-    Format results for terminal/CLI output.
-
-    Uses ANSI colors and simpler formatting than the GitHub version.
-    """
-    lines = []
-    lines.append("\n  Pulse Security Review")
-    lines.append("  " + "=" * 40)
-
-    total_findings = sum(len(r.findings) for r in results)
-
-    if total_findings == 0:
-        lines.append("  ✅ No issues found. Your code looks good!")
-        return "\n".join(lines)
-
-    for result in results:
-        for finding in result.findings:
-            icon = SEVERITY_ICONS.get(finding.severity, "⚪")
-            lines.append("")
-            lines.append(f"  {icon} [{finding.severity.value.upper()}] {finding.title}")
-            lines.append(f"     File: {finding.file}:{finding.line}")
-            lines.append(f"     {finding.explanation}")
-            if finding.suggested_fix:
-                lines.append(f"     Fix: {finding.suggested_fix[:100]}...")
-
-    lines.append("")
-    lines.append(f"  {total_findings} issue(s) found.")
-    lines.append("")
 
     return "\n".join(lines)
