@@ -4,8 +4,12 @@ import asyncio
 import subprocess
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app.agents.fix_applicator import apply_locally
+from app import main, settings_store
+from app.agents import review_runner
+from app.agents.fix_applicator import apply_locally, auto_deliver_repairs
+from app.models.agent_models import RepairResult, ReviewRequest
 
 PATCH = "--- a/{0}\n+++ b/{0}\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"
 
@@ -80,3 +84,33 @@ def test_code_that_was_indented_differently_still_gets_the_fix(tmp_path):
     patch = "--- a/a.py\n+++ b/a.py\n@@ -1,4 +1,4 @@\n def f():\n     one\n-    two\n+    TWO\n     three\n"
     assert apply(patch, tmp_path).success
     assert b"TWO" in (tmp_path / "a.py").read_bytes()
+
+
+def test_the_fix_goes_to_the_project_that_was_reviewed(tmp_path, monkeypatch):
+    """`pulse review` in project B, with a server that was started in project A, changed project A."""
+    mine, other = tmp_path / "a", tmp_path / "b"
+    for folder in (mine, other):
+        folder.mkdir()
+        (folder / "a.txt").write_bytes(b"one\ntwo\nthree\n")
+    fix = RepairResult(finding_index=0, finding_title="t", finding_file="a.txt", status="succeeded", patch=PATCH.format("a.txt"))
+    review = {"results": [], "repair_results": [fix], "request": ReviewRequest(diff="", project_root=str(other))}
+    monkeypatch.setitem(review_runner._review_store, "rB", review)
+    monkeypatch.setattr(main, "get_project_root", lambda: str(mine))
+    client = TestClient(main.app)
+
+    checked = client.post("/api/fix/apply-all", json={"review_id": "rB", "dry_run": True}).json()
+    assert checked["files_changed"] == ["a.txt"]
+    assert client.post("/api/fix/apply-local", json={"review_id": "rB", "finding_index": 0}).json()["success"]
+    assert b"TWO" in (other / "a.txt").read_bytes() and b"TWO" not in (mine / "a.txt").read_bytes()
+    assert "not found" in client.post("/api/fix/apply-local", json={"review_id": "none", "finding_index": 0}).json()["message"]
+    assert "No repair" in client.post("/api/fix/apply-local", json={"review_id": "rB", "finding_index": 7}).json()["message"]
+
+
+def test_a_pull_requests_fix_is_not_written_into_the_local_copy(tmp_path, monkeypatch):
+    """With "Apply locally" as the setting, somebody's pull request changed the owner's own files."""
+    (tmp_path / "a.txt").write_bytes(b"one\ntwo\nthree\n")
+    monkeypatch.setattr(settings_store, "get_setting", lambda key, default=None: "local" if key == "fix_delivery" else default)
+    fix = RepairResult(finding_index=0, finding_title="t", finding_file="a.txt", status="succeeded", patch=PATCH.format("a.txt"))
+    assert asyncio.run(auto_deliver_repairs([fix], "r", str(tmp_path), repo="o/r", pr_number=1)) == []
+    assert (tmp_path / "a.txt").read_bytes() == b"one\ntwo\nthree\n"
+    assert asyncio.run(auto_deliver_repairs([fix], "r", str(tmp_path)))[0].success  # a local review still gets it

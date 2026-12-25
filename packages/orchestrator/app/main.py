@@ -373,32 +373,34 @@ async def health_check():
 # ─── Fix Application API (Phase 4) ───
 
 
+def _find_repair(request: FixApplicationRequest, method: str):
+    """(review, repair, None), or (None, None, the answer that says what is missing)."""
+    review = get_review(request.review_id)
+    if not review:
+        problem = f"Review '{request.review_id}' not found."
+    else:
+        repair = next((r for r in review.get("repair_results", []) if r.covers(request.finding_index)), None)
+        if repair:
+            return review, repair, None
+        problem = f"No repair found for finding index {request.finding_index}."
+    return None, None, FixApplicationResponse(success=False, method=method, message=problem)
+
+
+def _project_of(review: dict) -> str:
+    """Where a review's fixes belong: `pulse review` may run in another project than the server."""
+    return review["request"].project_root or get_project_root() or "."
+
+
 @app.post("/api/fix/apply-local", response_model=FixApplicationResponse, tags=["Fix"])
 async def apply_fix_locally(request: FixApplicationRequest):
     """
     Apply a verified fix to the user's local filesystem.
-    Uses `git apply` — changes files but does NOT commit.
+    Changes files but does NOT commit.
     """
-    review = get_review(request.review_id)
-    if not review:
-        return FixApplicationResponse(
-            success=False, method="local",
-            message=f"Review '{request.review_id}' not found.",
-        )
-
-    repair_results = review.get("repair_results", [])
-    matching = [r for r in repair_results if r.covers(request.finding_index)]
-    if not matching:
-        return FixApplicationResponse(
-            success=False, method="local",
-            message=f"No repair found for finding index {request.finding_index}.",
-        )
-
-    repair = matching[0]
-    from app.config import get_project_root
-    project_root = get_project_root() or "."
-
-    return await fix_applicator.apply_locally(repair.patch, project_root)
+    review, repair, refused = _find_repair(request, "local")
+    if refused:
+        return refused
+    return await fix_applicator.apply_locally(repair.patch, _project_of(review))
 
 
 @app.post("/api/fix/pr-comment", response_model=FixApplicationResponse, tags=["Fix"])
@@ -406,24 +408,11 @@ async def post_fix_as_comment(request: FixApplicationRequest):
     """
     Post a verified fix as a comment on a GitHub PR.
     """
-    review = get_review(request.review_id)
-    if not review:
-        return FixApplicationResponse(
-            success=False, method="pr_comment",
-            message=f"Review '{request.review_id}' not found.",
-        )
-
-    repair_results = review.get("repair_results", [])
-    matching = [r for r in repair_results if r.covers(request.finding_index)]
-    if not matching:
-        return FixApplicationResponse(
-            success=False, method="pr_comment",
-            message=f"No repair found for finding index {request.finding_index}.",
-        )
-
-    repair = matching[0]
-    repo = request.repo or review.get("request", {}).repo
-    pr_number = request.pr_number or review.get("request", {}).pr_number
+    review, repair, refused = _find_repair(request, "pr_comment")
+    if refused:
+        return refused
+    repo = request.repo or review["request"].repo
+    pr_number = request.pr_number or review["request"].pr_number
 
     if not repo or not pr_number:
         return FixApplicationResponse(
@@ -446,24 +435,11 @@ async def commit_fix_to_branch(request: FixApplicationRequest):
     Commit a verified fix to a new branch on GitHub.
     Creates pulse/fix-{review_id} branch.
     """
-    review = get_review(request.review_id)
-    if not review:
-        return FixApplicationResponse(
-            success=False, method="branch",
-            message=f"Review '{request.review_id}' not found.",
-        )
-
-    repair_results = review.get("repair_results", [])
-    matching = [r for r in repair_results if r.covers(request.finding_index)]
-    if not matching:
-        return FixApplicationResponse(
-            success=False, method="branch",
-            message=f"No repair found for finding index {request.finding_index}.",
-        )
-
-    repair = matching[0]
-    repo = request.repo or review.get("request", {}).repo
-    pr_number = request.pr_number or review.get("request", {}).pr_number
+    review, repair, refused = _find_repair(request, "branch")
+    if refused:
+        return refused
+    repo = request.repo or review["request"].repo
+    pr_number = request.pr_number or review["request"].pr_number
 
     if not repo or not pr_number:
         return FixApplicationResponse(
@@ -570,7 +546,7 @@ async def apply_all_fixes(request: ApplyAllRequest):
                 "message": f"Review '{request.review_id}' not found.", "outcomes": [], "files_changed": []}
     result = await batch_apply.apply_all(
         review.get("repair_results", []),
-        get_project_root() or ".",
+        _project_of(review),
         include_unverified=request.include_unverified,
         only=request.only,
         dry_run=request.dry_run,
