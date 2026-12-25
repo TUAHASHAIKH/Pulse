@@ -22,7 +22,7 @@ from app.agents.repair_planner import plan_repairs
 from app.context.context_builder import build_review_context
 from app.context.diff_parser import ParsedDiff
 from app.config import get_project_root
-from app.models.agent_models import Severity
+from app.models.agent_models import RepairResult, RepairStatus, Severity
 from app.settings_store import get_setting
 from app.static_analysis import (
     StaticFinding, format_signals, merge_static_findings, run_static_analysis,
@@ -220,15 +220,24 @@ async def repair_node(state: ReviewState):
         async with sem:
             (idx, finding), *related = group.items
             logger.info(f"Attempting repair for: '{group.title}' in {group.file}")
-            return await run_repair(
-                finding=finding,
-                finding_index=idx,
-                diff=diff,
-                changed_files=changed_files,
-                project_path=project_root,
-                related=related,
-                baselines=baselines,
-            )
+            try:
+                return await run_repair(
+                    finding=finding,
+                    finding_index=idx,
+                    diff=diff,
+                    changed_files=changed_files,
+                    project_path=project_root,
+                    related=related,
+                    baselines=baselines,
+                )
+            except Exception as e:  # one broken repair must not lose the review and the other fixes
+                logger.exception(f"Repair of '{group.title}' stopped unexpectedly")
+                failed = {
+                    "finding_index": idx, "finding_indices": group.indices if related else [],
+                    "finding_title": group.title, "error": f"The repair stopped unexpectedly: {e}",
+                }
+                await emit_event("repair_failed", {**failed, "attempts": 0, "duration": 0})
+                return RepairResult(**failed, finding_file=group.file, status=RepairStatus.FAILED)
 
     repair_results = list(await asyncio.gather(*(repair_group(g) for g in groups)))
     repair_results.sort(key=lambda r: r.finding_index)

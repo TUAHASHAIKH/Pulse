@@ -11,6 +11,7 @@ from app.context.context_builder import around, read_full_file
 from app.context.diff_parser import ParsedDiff, format_hunks_for_file, parse_diff
 from app.integrations.llm_client import llm_client
 from app.models.agent_models import Finding, TokenUsage
+from app.utils.answers import as_confidence, as_text
 from app.utils.logger import setup_logger
 from app.utils.prompts import get_prompt_path
 
@@ -105,17 +106,13 @@ def _parse_repair_response(parsed_json: Optional[dict | list]) -> tuple[str, str
     if not isinstance(parsed_json, dict):
         return "", "Unexpected LLM response format", 0.0, []
 
-    patch = parsed_json.get("patch", "")
-    explanation = parsed_json.get("explanation", "")
-    confidence = parsed_json.get("confidence", 0.5)
-    files_modified = parsed_json.get("files_modified", [])
-
-    try:
-        confidence = max(0.0, min(1.0, float(confidence)))
-    except (TypeError, ValueError):
-        confidence = 0.5
-
-    return patch, explanation, confidence, files_modified
+    files_modified = parsed_json.get("files_modified")
+    return (
+        as_text(parsed_json.get("patch")),
+        as_text(parsed_json.get("explanation")),
+        as_confidence(parsed_json.get("confidence"), 0.5),
+        [f for f in files_modified if isinstance(f, str)] if isinstance(files_modified, list) else [],
+    )
 
 
 async def generate_fix(
