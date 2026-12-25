@@ -84,3 +84,17 @@ def test_the_answer_says_why_there_is_nothing_to_review(project, review, tmp_pat
     assert "git add" in review(project)["message"]
     assert "not a git repository" in review(tmp_path)["message"]
     assert "git could not be started" in review(tmp_path / "gone")["message"]
+
+
+def test_the_list_of_reviews_says_what_started_them(project, review, monkeypatch):
+    """`pulse review` and `git push` were listed as "dashboard" too."""
+    change(project, "app.py")
+    assert review(project).source.value == "manual"
+    seen = []
+
+    async def run_review(request):
+        seen.append(request.source.value)
+        return ReviewAPIResponse()
+    monkeypatch.setattr(main, "run_review", run_review)
+    TestClient(main.app).post("/api/review", json={"diff": "+x", "project_root": str(project)})
+    assert seen == ["cli"]

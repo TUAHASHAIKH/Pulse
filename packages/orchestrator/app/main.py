@@ -144,7 +144,7 @@ async def api_review(request: ReviewAPIRequest):
     if request.diff:
         review_request = ReviewRequest(
             diff=request.diff,
-            source=ReviewSource.MANUAL,
+            source=ReviewSource.CLI,  # the dashboard sends no diff
             project_root=project_root,
         )
     elif request.repo and request.pr_number:
