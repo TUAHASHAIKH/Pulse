@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CheckCheck, FolderOpen, GitBranch, MessageSquare, RefreshCw, Wrench } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
+import { Patch } from "../ui/Patch";
 import { send } from "../../lib/api";
 import { duration, sourceLabel } from "../../lib/format";
 import { repairCovers, type RepairResult, type usePulseSocket } from "../../lib/socket";
@@ -127,10 +128,6 @@ function RepairDetail({
     setBusy(false);
   };
 
-  const patchLines = (repair.patch || "").split("\n");
-  const fileLine = patchLines.find((l) => l.startsWith("+++ "));
-  const body = patchLines.filter((l) => !l.startsWith("--- ") && !l.startsWith("+++ ") && !l.startsWith("diff --git"));
-
   return (
     <article aria-label="Repair detail" className={`${ui.card} ${styles.detail}`}>
       <div className={styles.detailHead}>
@@ -178,14 +175,7 @@ function RepairDetail({
       {repair.explanation && <p className={styles.prose}>{repair.explanation}</p>}
 
       {repair.patch?.trim() && (
-        <div className={ui.code} aria-label="Patch">
-          <div className={styles.fileHead}>{fileLine ? fileLine.replace(/^\+\+\+ (b\/)?/, "") : repair.finding_file}</div>
-          {body.map((l, i) => (
-            <div key={i} className={l.startsWith("@@") ? ui.codeHunk : l.startsWith("+") ? ui.codeAdd : l.startsWith("-") ? ui.codeDel : ui.codeLine}>
-              {l || " "}
-            </div>
-          ))}
-        </div>
+        <Patch text={repair.patch} file={/^\+\+\+ (?:b\/)?(.+)$/m.exec(repair.patch)?.[1] ?? repair.finding_file} />
       )}
 
       {repair.test_output && (

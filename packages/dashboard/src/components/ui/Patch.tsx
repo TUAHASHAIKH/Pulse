@@ -1,19 +1,19 @@
+import { patchLines, type PatchLine } from "../../lib/patch";
 import ui from "./ui.module.css";
 import styles from "./Patch.module.css";
 
+const LOOK = { file: styles.fileHead, hunk: ui.codeHunk, add: ui.codeAdd, del: ui.codeDel, same: ui.codeLine };
+
 /** A unified diff, or a plain file when `plain` is set. */
 export function Patch({ text, file, plain = false }: { text: string; file: string; plain?: boolean }) {
-  const lines = text.trimEnd().split("\n");
-  const body = plain ? lines : lines.filter((l) => !/^(--- |\+\+\+ |diff --git)/.test(l));
-  const look = (l: string) =>
-    plain ? ui.codeLine : l.startsWith("@@") ? ui.codeHunk : l.startsWith("+") ? ui.codeAdd : l.startsWith("-") ? ui.codeDel : ui.codeLine;
+  const lines: PatchLine[] = plain ? text.trimEnd().split("\n").map((line) => ({ kind: "same", text: line })) : patchLines(text);
   return (
     <div className={ui.code} role="region" aria-label={file} tabIndex={0}>
       <div className={styles.fileHead}>{file}</div>
       <div className={styles.lines}>
-        {body.map((l, i) => (
-          <div key={i} className={look(l)}>
-            {l || " "}
+        {lines.map((line, i) => (
+          <div key={i} className={LOOK[line.kind]}>
+            {line.text || " "}
           </div>
         ))}
       </div>

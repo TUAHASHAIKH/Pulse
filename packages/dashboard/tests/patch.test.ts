@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { patchLines } from "../src/lib/patch";
+
+const show = (patch: string) => patchLines(patch).map(({ kind, text }) => `${kind}|${text}`);
+
+test("a removed SQL comment is a changed line, not a header", () => {
+  assert.deepEqual(show("--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,3 @@\n--- old\n+-- new\n SELECT 1\n-++ x\n+++ y\n"),
+    ["hunk|@@ -1,3 +1,3 @@", "del|--- old", "add|+-- new", "same| SELECT 1", "del|-++ x", "add|+++ y"]);
+});
+
+test("every file of a patch is named, git's other header lines are left out", () => {
+  const file = (name: string) => `diff --git a/${name} b/${name}\nindex 1..2 100644\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-a\n+b\n`;
+  assert.deepEqual(show(file("one.py") + file("two.py")), ["hunk|@@ -1 +1 @@", "del|-a", "add|+b", "file|two.py", "hunk|@@ -1 +1 @@", "del|-a", "add|+b"]);
+});
