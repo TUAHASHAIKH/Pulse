@@ -210,9 +210,9 @@ settings = load_settings_from(_pulse_config)
 
 def get_project_root() -> Optional[str]:
     """
-    Returns the project root directory (where .pulse/ lives),
-    or None if no config file was found.
+    The project folder: where .pulse/config.json was found, or else the folder
+    the CLI was started in. None if the server was started without either.
     """
     if _pulse_config:
-        return _pulse_config.get("_project_root")
-    return None
+        return _pulse_config["_project_root"]
+    return os.environ.get("PULSE_PROJECT_ROOT") or None

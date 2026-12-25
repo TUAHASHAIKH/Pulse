@@ -2,10 +2,11 @@
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
-from app import config
+from app import config, settings_store, state_tracker
 
 
 @pytest.fixture
@@ -59,3 +60,13 @@ def test_null_means_not_set(start):
 
 def test_other_values_in_a_env_file_do_not_stop_the_server(start):
     assert start(MINE, "DATABASE_URL=postgres://x\nPORT=3000\n").llm_api_key == "mine"
+
+
+def test_without_a_config_file_everything_still_belongs_to_the_project(tmp_path, monkeypatch):
+    """With the key in an environment variable, settings and history of all projects were mixed in the server's own folder."""
+    monkeypatch.setattr(config, "_pulse_config", None)
+    monkeypatch.setenv("PULSE_PROJECT_ROOT", str(tmp_path))
+    monkeypatch.chdir(Path(config.__file__).parent)
+    assert config.get_project_root() == str(tmp_path)
+    assert settings_store._get_settings_path() == tmp_path / ".pulse" / "settings.json"
+    assert state_tracker._get_state_path() == tmp_path / ".pulse" / "state.json"
