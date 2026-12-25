@@ -80,4 +80,19 @@ describe("pulse review", { concurrency: 4 }, () => {
       assert.deepEqual([sent[0].body.repo, sent[0].body.pr_number], ["acme/shop", 7]);
     }
   });
+
+  test("an audit in several parts shows one line per agent", async () => {
+    const parts = [agent("security", [finding()]), agent("quality"), agent("security", [finding({ file: "b.py" })]), agent("quality", [], "too slow")];
+    const scan_stats = { files_total: 9, files_to_scan: 5, files_skipped: 4, files_oversized: 0, files_unfinished: 2 };
+    const { out } = await reviewing(review(parts, { scan_stats }), { args: ["--all"] });
+    assert.equal(out.match(/Security +2 issues/g)?.length, 1, out);
+    assert.match(out, /2 not finished/);
+  });
+
+  test("an audit without anything new says how to repeat it", async () => {
+    const scan_stats = { files_total: 9, files_to_scan: 0, files_skipped: 9, files_oversized: 0 };
+    const { out } = await reviewing(review([], { scan_stats }), { args: ["--all"] });
+    assert.match(out, /pulse review --all --force/);
+    assert.doesNotMatch(out, /looks g/);
+  });
 });

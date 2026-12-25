@@ -5,25 +5,39 @@
  */
 
 import chalk from "chalk";
-import type { Finding, Review } from "./api.js";
+import type { AgentResult, Finding, Review } from "./api.js";
 import { printError, printInfo, printReviewSummary, printWarning, PULSE_AMBER, PULSE_CYAN, PULSE_DIM, PULSE_GRAY, PULSE_RED } from "./ui.js";
+
+/** An audit answers once for every agent and part of the files: one agent, one line. */
+function joined(parts: AgentResult[]): AgentResult[] {
+  const agents = new Map<string, AgentResult>();
+  for (const part of parts) {
+    const agent = agents.get(part.agent_name) ?? { agent_name: part.agent_name, findings: [], error: null };
+    agent.findings.push(...part.findings);
+    if (part.error && !agent.error?.includes(part.error)) agent.error = [agent.error, part.error].filter(Boolean).join("; ");
+    agents.set(part.agent_name, agent);
+  }
+  return [...agents.values()];
+}
 
 /** The worst first. */
 const rank = (finding: Finding) => ["critical", "warning"].indexOf(finding.severity) + 1 || 3;
 
 /** Prints a finished review and returns the number of findings. `short` leaves out what each finding says. */
 export function showReview(review: Review, short = false): number {
-  const agents = review.results ?? [];
+  const agents = joined(review.results ?? []);
   const findings = agents.flatMap((agent) => agent.findings);
 
   if (agents.length === 0) {
-    printInfo("Nothing to review here: only documentation, lock files or ignored files.");
+    printInfo(review.scan_stats
+      ? "Nothing has changed since the last audit. To review everything again: pulse review --all --force"
+      : "Nothing to review here: only documentation, lock files or ignored files.");
     return 0;
   }
   for (const agent of agents) {
     if (agent.error) printWarning(`${agent.agent_name} agent did not complete: ${agent.error}`);
   }
-  if (agents.every((agent) => agent.error)) {
+  if (review.results!.every((part) => part.error)) {
     printError("Nothing was reviewed.");
     process.exitCode = 1;
     return 0;

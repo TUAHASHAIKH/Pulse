@@ -109,7 +109,8 @@ export async function reviewCommand(options: {
         auditSpinner.succeed(
           `Audit complete — scanned ${stats.files_to_scan} files, ` +
           `${stats.files_skipped} unchanged (skipped), ` +
-          `${stats.files_oversized} oversized (skipped)`
+          `${stats.files_oversized} oversized (skipped)` +
+          (stats.files_unfinished ? `, ${stats.files_unfinished} not finished: run it again` : "")
         );
       } else {
         auditSpinner.succeed(`Audit complete (ID: ${data.review_id})`);
