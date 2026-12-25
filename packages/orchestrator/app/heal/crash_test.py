@@ -17,7 +17,7 @@ from typing import Optional
 from app.context.context_builder import around, read_full_file
 from app.heal.git_code import HealError
 from app.heal.locate import locate
-from app.integrations.llm_client import llm_client
+from app.integrations.llm_client import ask_for_code
 from app.sandbox.docker_runner import docker_runner
 from app.sandbox.test_plan import SKIP_DIRS, TestPlan
 from app.sandbox.test_verdict import read_run
@@ -172,7 +172,7 @@ async def ask(question: str, refused: list[str]) -> dict:
     for n, why in enumerate(refused, 1):
         question += f"\n\n## Attempt {n} was refused\n{why}"
     prompt = get_prompt_path("crash_test").read_text(encoding="utf-8")
-    response = await llm_client.call(system_prompt=prompt, user_message=question, result_schema=SCHEMA)
+    response = await ask_for_code(system_prompt=prompt, user_message=question, result_schema=SCHEMA)
     return response.parsed_json if isinstance(response.parsed_json, dict) else {}
 
 

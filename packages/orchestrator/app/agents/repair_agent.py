@@ -9,7 +9,7 @@ from typing import Optional
 
 from app.context.context_builder import around, read_full_file
 from app.context.diff_parser import ParsedDiff, format_hunks_for_file, parse_diff
-from app.integrations.llm_client import llm_client
+from app.integrations.llm_client import ask_for_code
 from app.models.agent_models import Finding, TokenUsage
 from app.utils.answers import as_confidence, as_text
 from app.utils.logger import setup_logger
@@ -140,7 +140,7 @@ async def generate_fix(
             finding, diff, previous_errors, project_root, related=related
         )
 
-        response = await llm_client.call(
+        response = await ask_for_code(
             system_prompt=system_prompt,
             user_message=user_message,
             model=model,
@@ -163,6 +163,7 @@ async def generate_fix(
             "files_modified": files_modified,
             "token_usage": response.token_usage,
             "duration": round(duration, 2),
+            "error": "",
         }
 
     except Exception as e:
@@ -175,4 +176,5 @@ async def generate_fix(
             "files_modified": [],
             "token_usage": TokenUsage(),
             "duration": round(duration, 2),
+            "error": str(e),
         }

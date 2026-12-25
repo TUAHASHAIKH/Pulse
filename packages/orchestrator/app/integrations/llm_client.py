@@ -619,3 +619,16 @@ class LLMClient:
 
 # ─── Singleton ───
 llm_client = LLMClient()
+
+
+async def ask_for_code(**question) -> LLMResponse:
+    """
+    llm_client.call for a fix or a test. Writing one takes longer than a review, so it
+    gets three times agent_timeout_seconds. Without a limit, a stuck request held up
+    the whole review for half an hour.
+    """
+    limit = 3 * float(get_setting("agent_timeout_seconds", 120))
+    try:
+        return await asyncio.wait_for(llm_client.call(**question), limit)
+    except asyncio.TimeoutError:
+        raise RuntimeError(f"The AI took longer than {limit:.0f} seconds (3 x the setting agent_timeout_seconds).") from None

@@ -72,3 +72,18 @@ def test_a_wrapped_answer_is_unwrapped_for_every_provider(monkeypatch):
     for provider in ("openai", "groq"):
         answer, _ = ask(monkeypatch, {"response": {"patch": "p", "confidence": 1}}, provider=provider)()
         assert answer.parsed_json == {"patch": "p", "confidence": 1}
+
+
+def test_a_repair_does_not_wait_forever(monkeypatch):
+    """A stuck request held up the whole review for half an hour."""
+    async def silent(**kwargs):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(module.llm_client, "call", silent)
+    monkeypatch.setattr(module, "get_setting", lambda key, default=None: 0.02 if key == "agent_timeout_seconds" else default)
+    finding = Finding(file="a.py", line=1, severity=Severity.WARNING, category="bug", title="t", explanation="", confidence=0.9)
+
+    async def limited():
+        return await asyncio.wait_for(repair_agent.generate_fix(finding, "+x"), 2)
+
+    assert "took longer than" in asyncio.run(limited())["error"]
