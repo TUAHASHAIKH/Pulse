@@ -86,10 +86,8 @@ def _names(tests: set[str]) -> str:
     return ", ".join(listed[:5]) + (f" and {len(listed) - 5} more" if len(listed) > 5 else "")
 
 
-def describe(before: TestRun | None) -> str:
+def describe(before: TestRun) -> str:
     """One line on the run before the fix, shown with the result."""
-    if before is None:
-        return "The tests could not be run before the fix, so there is nothing to compare with."
     if before.no_tests:
         return "Before the fix: the project had no tests."
     if before.passed:
@@ -99,10 +97,8 @@ def describe(before: TestRun | None) -> str:
     return f"Before the fix: {len(before.failed) or 'some'} test(s) failed{': ' + _names(before.failed) if before.failed else ''}."
 
 
-def why_unusable(before: TestRun | None) -> str:
+def why_unusable(before: TestRun) -> str:
     """Why no fix can be judged with these tests, or "" if one can be."""
-    if before is None:
-        return ""
     if before.no_tests:
         return "No tests were found in the project."
     if before.timed_out:
@@ -116,7 +112,7 @@ def shows(run: TestRun | None, error: str) -> bool:
 
 
 def judge(
-    before: TestRun | None, after: TestRun, file: str, crash: str = "", crash_fixed: bool = False,
+    before: TestRun, after: TestRun, file: str, crash: str = "", crash_fixed: bool = False,
 ) -> tuple[Verdict, str]:
     """
     Compare the runs without and with the fix. Returns (verdict, reason).
@@ -124,14 +120,12 @@ def judge(
     `crash_fixed`: a test written for that crash failed before the fix and passes
     with it. Then the project's other tests only have to be no worse than before.
     """
-    if crash_fixed and before is not None and before.no_tests:
+    if crash_fixed and before.no_tests:
         return Verdict.VERIFIED, ""
     if after.no_tests:
         return Verdict.UNVERIFIED, "No tests were found in the project."
     if after.passed:
         return Verdict.VERIFIED, ""
-    if before is None:
-        return Verdict.RETRY, "The tests failed."
     if not before.started and not after.started:
         return Verdict.UNVERIFIED, "The project's tests could not start, even without the fix."
     if not after.started:

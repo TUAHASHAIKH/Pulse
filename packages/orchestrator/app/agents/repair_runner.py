@@ -8,6 +8,7 @@ import asyncio
 import re
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from app.agents import repair_agent
@@ -40,25 +41,50 @@ OUTPUT_LIMIT = 3000  # characters of test output the repair agent gets back
 class Baseline:
     """The project as it is before a fix: where to test it and how its tests do."""
     image: str
-    run: TestRun | None
+    run: TestRun | None  # None: Docker failed, setup_problem says how
     setup_problem: str = ""  # packages that could not be installed
+
+
+@dataclass
+class Checked:
+    """What the tests say about a fix."""
+    verdict: Verdict
+    reason: str
+    baseline: Baseline
+    run: TestRun | None = None  # with the fix
+
+
+async def _twice(step):
+    """Once more when Docker itself fails: that says nothing about the fix, so it must not cost an AI call."""
+    try:
+        return await step()
+    except Exception as e:
+        logger.warning(f"Docker failed, trying once more: {e}")
+        return await step()
+
+
+def _docker_failed(error: Exception) -> str:
+    return f"Docker is running but did not work, so no test could run. Restarting Docker usually helps.\n{error}"
+
+
+async def _run_without_fix(project_path: str | None, plan: TestPlan) -> Baseline:
+    image, problem = await docker_runner.prepare(plan)
+    container_id = await docker_runner.create_sandbox(project_path, image)
+    try:
+        run = read_run(await docker_runner.run_tests(container_id, plan.command), plan.language)
+    finally:
+        await docker_runner.cleanup(container_id)
+    logger.info(describe(run))
+    return Baseline(image, run, problem)
 
 
 async def _measure_baseline(project_path: str | None, plan: TestPlan) -> Baseline:
     """Install the packages and run the tests once without any fix."""
-    image, problem = await docker_runner.prepare(plan)
-    container_id = None
     try:
-        container_id = await docker_runner.create_sandbox(project_path, image)
-        run = read_run(await docker_runner.run_tests(container_id, plan.command), plan.language)
+        return await _twice(partial(_run_without_fix, project_path, plan))
     except Exception as e:
         logger.warning(f"Tests could not be run before the fix: {e}")
-        run = None
-    finally:
-        if container_id:
-            await docker_runner.cleanup(container_id)
-    logger.info(describe(run))
-    return Baseline(image, run, problem)
+        return Baseline("", None, _docker_failed(e))
 
 
 async def _baseline(project_path: str | None, plan: TestPlan, shared: dict) -> Baseline:
@@ -67,6 +93,34 @@ async def _baseline(project_path: str | None, plan: TestPlan, shared: dict) -> B
     if key not in shared:
         shared[key] = asyncio.create_task(_measure_baseline(project_path, plan))
     return await shared[key]
+
+
+async def _check_fix(
+    patch: str, file: str, project_path: str | None, plan: TestPlan, baselines: dict, crash: str, crash_check: CrashCheck | None,
+) -> Checked:
+    """Run the project's tests with the fix, in a new sandbox. Raises when Docker itself fails."""
+    baseline = await _baseline(project_path, plan, baselines)
+    if baseline.run is None:
+        return Checked(Verdict.UNVERIFIED, baseline.setup_problem, baseline)
+    unusable = why_unusable(baseline.run)
+    if unusable and not (crash_check and baseline.run.no_tests):
+        return Checked(Verdict.UNVERIFIED, unusable, baseline)
+
+    container_id = await docker_runner.create_sandbox(project_path, baseline.image)
+    try:
+        if not await docker_runner.apply_patch(container_id, patch):
+            return Checked(Verdict.RETRY, "Failed to apply patch in sandbox (git apply failed)", baseline)
+        if crash_check:
+            check = read_run(await docker_runner.run_tests(container_id, crash_check.command), plan.language)
+            # a test runner that ignores the file name also runs tests that failed all along
+            if not check.passed and not (check.failed and check.failed <= baseline.run.failed):
+                reason = f"The app still crashes: the test {crash_check.path} fails with this fix. Change the code, not the test."
+                return Checked(Verdict.RETRY, reason, baseline, check)
+        run = read_run(await docker_runner.run_tests(container_id, plan.command), plan.language)
+        verdict, reason = judge(baseline.run, run, file, crash, crash_fixed=crash_check is not None)
+        return Checked(verdict, reason, baseline, run)
+    finally:
+        await docker_runner.cleanup(container_id)
 
 
 def _tail(output: str) -> str:
@@ -291,87 +345,53 @@ async def run_repair(
             "confidence": last_confidence,
         })
 
-        container_id = None
+        # the same change that would land in the project, with the files' own line endings
+        patch = exact(last_patch, Path(project_path)) if project_path else last_patch
         try:
-            baseline = await _baseline(project_path, plan, baselines)
-            unusable = why_unusable(baseline.run)
-            if unusable and not (crash_check and baseline.run.no_tests):
-                return await unverified(attempt, unusable)
-
-            container_id = await docker_runner.create_sandbox(project_path, baseline.image)
-            # the same change that would land in the project, with the files' own line endings
-            patch_applied = await docker_runner.apply_patch(
-                container_id, exact(last_patch, Path(project_path)) if project_path else last_patch
-            )
-            if not patch_applied:
-                previous_errors.append(
-                    "Failed to apply patch in sandbox (git apply failed)"
-                )
-                continue
-
-            if crash_check:
-                check = read_run(await docker_runner.run_tests(container_id, crash_check.command), plan.language)
-                # a test runner that ignores the file name also runs tests that failed all along
-                old = baseline.run.failed if baseline.run else set()
-                if not check.passed and not (check.failed and check.failed <= old):
-                    reason = f"The app still crashes: the test {crash_check.path} fails with this fix. Change the code, not the test."
-                    previous_errors.append(f"{reason}\n\n{_tail(check.output)[-1700:]}")
-                    logger.warning(f"Repair attempt {attempt} failed: {reason}")
-                    continue
-
-            test_result = await docker_runner.run_tests(container_id, plan.command)
-            after = read_run(test_result, plan.language)
-            verdict, reason = judge(baseline.run, after, finding.file, crash, crash_fixed=crash_check is not None)
-
-            if verdict == Verdict.UNVERIFIED:
-                notes = [reason, baseline.setup_problem, _tail(after.output)]
-                return await unverified(attempt, "\n".join(n for n in notes if n))
-
-            if verdict == Verdict.VERIFIED:
-                now = "all tests pass" if after.passed else "the crash is gone and no other test broke"
-                test_output = f"{describe(baseline.run)}\nWith the fix: {now}.\n\n{_tail(after.output)}"
-                duration = time.time() - start_time
-                result = RepairResult(
-                    finding_index=finding_index,
-                    finding_indices=indices,
-                    finding_title=title,
-                    finding_file=finding.file,
-                    patch=last_patch,
-                    explanation=last_explanation,
-                    test_output=test_output,
-                    tests_passed=True,
-                    attempts_taken=attempt,
-                    status=RepairStatus.SUCCEEDED,
-                    confidence=last_confidence,
-                    duration_seconds=round(duration, 2),
-                )
-                await emit_event("repair_succeeded", {
-                    "finding_index": finding_index,
-                    "finding_indices": indices,
-                    "finding_title": title,
-                    "attempt": attempt,
-                    "patch": last_patch,
-                    "explanation": last_explanation,
-                    "test_output": test_output,
-                    "confidence": last_confidence,
-                    "duration": round(duration, 2),
-                    "status": RepairStatus.SUCCEEDED.value,
-                })
-                return result
-
-            # reason first: the repair agent only gets the first 2000 characters
-            previous_errors.append(f"{reason}\n\n{_tail(after.output)[-1700:]}")
-            logger.warning(f"Repair attempt {attempt} failed: {reason}")
-
+            checked = await _twice(partial(_check_fix, patch, finding.file, project_path, plan, baselines, crash, crash_check))
         except Exception as e:
-            logger.error(f"Sandbox error on attempt {attempt}: {e}")
-            previous_errors.append(f"Sandbox error: {e!s}")
-        finally:
-            if container_id:
-                try:
-                    await docker_runner.cleanup(container_id)
-                except Exception:
-                    pass
+            return await unverified(attempt, _docker_failed(e))
+        output = _tail(checked.run.output) if checked.run else ""
+
+        if checked.verdict == Verdict.UNVERIFIED:
+            notes = [checked.reason, checked.baseline.setup_problem if checked.run else "", output]
+            return await unverified(attempt, "\n".join(n for n in notes if n))
+
+        if checked.verdict == Verdict.VERIFIED:
+            now = "all tests pass" if checked.run.passed else "the crash is gone and no other test broke"
+            test_output = f"{describe(checked.baseline.run)}\nWith the fix: {now}.\n\n{output}"
+            duration = round(time.time() - start_time, 2)
+            result = RepairResult(
+                finding_index=finding_index,
+                finding_indices=indices,
+                finding_title=title,
+                finding_file=finding.file,
+                patch=last_patch,
+                explanation=last_explanation,
+                test_output=test_output,
+                tests_passed=True,
+                attempts_taken=attempt,
+                status=RepairStatus.SUCCEEDED,
+                confidence=last_confidence,
+                duration_seconds=duration,
+            )
+            await emit_event("repair_succeeded", {
+                "finding_index": finding_index,
+                "finding_indices": indices,
+                "finding_title": title,
+                "attempt": attempt,
+                "patch": last_patch,
+                "explanation": last_explanation,
+                "test_output": test_output,
+                "confidence": last_confidence,
+                "duration": duration,
+                "status": RepairStatus.SUCCEEDED.value,
+            })
+            return result
+
+        # reason first: the repair agent only gets the first 2000 characters
+        previous_errors.append("\n\n".join(part for part in (checked.reason, output[-1700:]) if part))
+        logger.warning(f"Repair attempt {attempt} failed: {checked.reason}")
 
     duration = time.time() - start_time
     error_msg = (

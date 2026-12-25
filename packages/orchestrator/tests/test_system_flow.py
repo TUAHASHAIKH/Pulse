@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import hashlib
 import hmac
+import itertools
 import json
 import time
 
@@ -307,11 +308,18 @@ def test_clean_review_comment_says_so():
 
 # ─── Repair loop (simulated sandbox) ───
 
-def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_code=None):
-    """Run the real retry loop against a fake sandbox whose tests pass on attempt `passes_on`."""
+def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_code=None, broken=()):
+    """
+    Run the real retry loop against a fake sandbox whose tests pass on attempt `passes_on`.
+    `broken`: which calls to Docker fail (1 = the first).
+    """
     (tmp_path / file).write_text("x = eval(y)\n", encoding="utf-8")
     log = {"created": 0, "cleaned": 0, "attempts": 0, "errors_seen": []}
-    patched = set()
+    patched, calls = set(), itertools.count(1)
+
+    def docker_works():
+        if next(calls) in broken:
+            raise RuntimeError("Read timed out")
 
     class Result:
         def __init__(self, ok):
@@ -328,15 +336,17 @@ def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_c
             return "image", ""
 
         async def create_sandbox(self, path, image):
+            docker_works()
             log["created"] += 1
             return f"box{log['created']}"
 
         async def apply_patch(self, box, patch):
+            docker_works()
             patched.add(box)
-            log["attempts"] += 1
             return True
 
         async def run_tests(self, box, command):
+            docker_works()
             return Result(box in patched and log["attempts"] == passes_on)
 
         async def cleanup(self, box):
@@ -344,6 +354,7 @@ def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_c
 
     async def fake_fix(previous_errors=None, **kwargs):
         log["errors_seen"].append(list(previous_errors or []))
+        log["attempts"] += 1
         return {"patch": "patch", "explanation": "e", "confidence": 0.9}
 
     monkeypatch.setattr(repair_runner, "docker_runner", FakeDocker())
@@ -362,6 +373,25 @@ def test_repair_retries_with_the_test_output_until_tests_pass(monkeypatch, tmp_p
     assert "attempt 1" in log["errors_seen"][1][0]
     assert log["created"] == log["cleaned"] == 3  # one run before the fix, then two attempts
     assert "Before the fix: 1 test(s) failed" in result.test_output
+
+
+CALLS = {1: "create", 2: "tests before the fix", 3: "create", 4: "patch", 5: "tests with the fix"}
+
+
+@pytest.mark.parametrize("call", CALLS, ids=CALLS.values())
+def test_when_docker_fails_once_the_same_fix_is_tested_again(monkeypatch, tmp_path, call):
+    result, log = _repair(monkeypatch, tmp_path, passes_on=1, broken={call})
+    assert result.status == RepairStatus.SUCCEEDED and log["attempts"] == 1
+    assert log["created"] == log["cleaned"]
+
+
+@pytest.mark.parametrize("call", CALLS, ids=CALLS.values())
+def test_when_docker_hangs_the_fix_is_kept_and_not_paid_for_again(monkeypatch, tmp_path, call):
+    """It asked the AI for three fixes and then threw them away, although none was ever tested."""
+    result, log = _repair(monkeypatch, tmp_path, passes_on=1, broken=range(call, 99))
+    assert result.status == RepairStatus.UNVERIFIED and result.patch == "patch" and log["attempts"] == 1
+    assert "Restarting Docker usually helps" in result.test_output and "Read timed out" in result.test_output
+    assert log["created"] == log["cleaned"]
 
 
 def test_repair_stops_after_three_attempts_and_cleans_up(monkeypatch, tmp_path):

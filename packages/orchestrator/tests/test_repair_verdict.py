@@ -36,7 +36,6 @@ CANT_START = read_run(TestResult(False, 1, "ERROR test_app.py\n1 error in 0.1s",
     (_py("test_x.py::a"), _py("test_x.py::a"), Verdict.UNVERIFIED, "already failing without it"),
     (CANT_START, CANT_START, Verdict.UNVERIFIED, "could not start, even without the fix"),
     (_py(), CANT_START, Verdict.RETRY, "no longer start"),
-    (None, _py("test_x.py::a"), Verdict.RETRY, "failed"),
 ])
 def test_verdict(before, after, verdict, reason):
     got, why = judge(before, after, "src/app.py")
