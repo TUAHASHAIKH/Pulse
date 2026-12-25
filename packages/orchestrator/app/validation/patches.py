@@ -90,8 +90,12 @@ def parse(patch: str) -> list[Change]:
 
 def clean(patch: str) -> str:
     """The patch in the form git reads, with counts that match its lines."""
+    return write(parse(patch))
+
+
+def write(changes: list[Change]) -> str:
     out: list[str] = []
-    for change in parse(patch):
+    for change in changes:
         out += ["--- /dev/null" if change.new_file else f"--- a/{change.path}", f"+++ b/{change.path}"]
         shift = 0
         for hunk in change.hunks:
@@ -221,6 +225,14 @@ def fit(patch: str, root: Path) -> Fitted:
     if not result.contents:
         raise DoesNotFit("No changes applied (content already up to date or patch empty)")
     return result
+
+
+def exact(patch: str, root: Path) -> str:
+    """The patch for the files as they are, line endings included, or as it is when it doesn't fit."""
+    try:
+        return fit(patch, root).patch
+    except DoesNotFit:
+        return patch
 
 
 def is_applied(patch: str, root: Path) -> bool:

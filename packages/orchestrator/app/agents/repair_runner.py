@@ -20,6 +20,7 @@ from app.sandbox.test_verdict import TestRun, Verdict, describe, judge, read_run
 from app.settings_store import get_setting
 from app.utils.logger import setup_logger
 from app.validation.patch_validator import validate_patch
+from app.validation.patches import exact
 from app.validation.secret_scrub import is_scrubbed
 from app.ws.socket_server import emit_event
 
@@ -298,7 +299,10 @@ async def run_repair(
                 return await unverified(attempt, unusable)
 
             container_id = await docker_runner.create_sandbox(project_path, baseline.image)
-            patch_applied = await docker_runner.apply_patch(container_id, last_patch)
+            # the same change that would land in the project, with the files' own line endings
+            patch_applied = await docker_runner.apply_patch(
+                container_id, exact(last_patch, Path(project_path)) if project_path else last_patch
+            )
             if not patch_applied:
                 previous_errors.append(
                     "Failed to apply patch in sandbox (git apply failed)"
