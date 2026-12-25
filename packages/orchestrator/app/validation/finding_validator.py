@@ -82,6 +82,21 @@ def _evidence_in_diff(finding: Finding, diff: str, parsed: ParsedDiff, changed_f
     return all_found_in_added
 
 
+def _file_of(finding: Finding, parsed: ParsedDiff) -> str:
+    """
+    The file's full path. Agents often shorten it, and then the finding was not
+    recognised as a duplicate, not repaired and not suppressed. When two files
+    share the short name, the quoted code says which one is meant.
+    """
+    files = parsed.files_named(finding.file)
+    quoted = [line.lstrip("+").strip() for line in (finding.evidence or "").splitlines() if line.strip()]
+    for file in files if len(files) > 1 and quoted else []:
+        added = [text for _, text in parsed.added_lines.get(file, [])]
+        if all(any(q in text for text in added) for q in quoted):
+            return file
+    return files[0] if files else finding.file
+
+
 def validate_finding(
     finding: Finding,
     agent_name: str,
@@ -144,6 +159,7 @@ def validate_agent_results(
         kept: list[Finding] = []
         filtered = dict(result.filtered)
         for finding in result.findings:
+            finding.file = _file_of(finding, parsed)
             ok, reason = validate_finding(
                 finding, result.agent_name, diff, parsed, changed_files
             )

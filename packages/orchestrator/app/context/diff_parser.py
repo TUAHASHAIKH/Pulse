@@ -51,17 +51,20 @@ class ParsedDiff:
         LLMs often return a basename ("login.py") or drop a prefix
         ("auth/login.py" for "src/auth/login.py").
         """
-        normalized = _normalize_path(file)
-        if normalized in self.added_lines or normalized in self.hunks_by_file:
-            return normalized
-        for known in self.files:
-            if known.endswith("/" + normalized) or normalized.endswith("/" + known):
-                return known
-        base = normalized.rsplit("/", 1)[-1]
-        matches = [f for f in self.files if f.rsplit("/", 1)[-1] == base]
-        if len(matches) == 1:
-            return matches[0]
-        return normalized
+        return next(iter(self.files_named(file)), _normalize_path(file))
+
+    def files_named(self, file: str) -> list[str]:
+        """Every file of the diff that an agent can mean by this path."""
+        for exact in (file.strip().replace("\\", "/"), _normalize_path(file)):
+            if exact in self.added_lines or exact in self.hunks_by_file:
+                return [exact]
+        short = _normalize_path(file)
+        found = [known for known in self.files if known.endswith("/" + short) or short.endswith("/" + known)]
+        if found:
+            return found
+        base = short.rsplit("/", 1)[-1]
+        found = [known for known in self.files if known.rsplit("/", 1)[-1] == base]
+        return found if len(found) == 1 else []
 
     def line_in_diff(self, file: str, line: int, tolerance: int = 3) -> bool:
         if line <= 0:
