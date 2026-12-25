@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import os
+import time
 
 import pytest
 
@@ -161,6 +163,18 @@ def test_cancel_review_stops_the_run_and_saves_it(pulse_dir, monkeypatch):
     assert review_runner.active_reviews() == []
     assert history_store.load_review("cx1")["status"] == "cancelled"
     assert review_runner.cancel_review("cx1") is False  # not running anymore
+
+
+def test_old_answers_do_not_pile_up(pulse_dir, monkeypatch):
+    """Code changes, so an old answer is never asked for again, and was never removed either."""
+    monkeypatch.setattr(llm_cache, "_cleaned", 0.0)
+    folder = pulse_dir / "cache" / "llm" / "ab"
+    folder.mkdir(parents=True)
+    for name, days in {"old.json": 8, "half-written.tmp": 8, "recent.json": 6}.items():
+        (folder / name).write_text("{}")
+        os.utime(folder / name, times=(time.time() - days * 86400,) * 2)
+    llm_cache.put("cd" * 32, {"content": "new"})
+    assert [f.name for f in folder.iterdir()] == ["recent.json"] and llm_cache.get("cd" * 32) == {"content": "new"}
 
 
 def test_cache_stats_and_clear(pulse_dir):

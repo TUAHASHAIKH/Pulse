@@ -25,12 +25,14 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from app.utils.files import write_atomic
+from app.utils.files import load_json, write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.llm.cache")
 
 CACHE_VERSION = 1
+CLEAN_EVERY = 3600  # seconds
+_cleaned = 0.0  # when expired replies were last removed
 
 
 def cache_enabled() -> bool:
@@ -58,19 +60,38 @@ def _path(key: str) -> Optional[Path]:
     return root / key[:2] / f"{key}.json" if root else None
 
 
+def _oldest() -> float:
+    """Replies written before this moment are not used any more."""
+    from app.settings_store import get_setting
+    return time.time() - float(get_setting("llm_cache_days", 7)) * 86400
+
+
+def _remove_expired(root: Path) -> None:
+    """Code changes, so most old replies are never asked for again: `get` alone would leave them forever."""
+    global _cleaned
+    if time.time() - _cleaned < CLEAN_EVERY:
+        return
+    _cleaned = time.time()
+    oldest = _oldest()
+    for file in root.rglob("*.*"):
+        try:
+            if file.suffix in {".json", ".tmp"} and file.stat().st_mtime < oldest:
+                file.unlink()
+        except OSError:
+            continue
+
+
 def get(key: str) -> Optional[dict[str, Any]]:
     path = _path(key)
     if not path or not path.is_file():
         return None
-    from app.settings_store import get_setting
-    max_age = float(get_setting("llm_cache_days", 7)) * 86400
     try:
-        if time.time() - path.stat().st_mtime > max_age:
+        if path.stat().st_mtime < _oldest():
             path.unlink(missing_ok=True)
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError:
         return None
+    return load_json(path)
 
 
 def put(key: str, data: dict[str, Any]) -> None:
@@ -79,6 +100,7 @@ def put(key: str, data: dict[str, Any]) -> None:
         return
     try:
         write_atomic(path, json.dumps(data, ensure_ascii=False))
+        _remove_expired(path.parent.parent)
     except OSError as e:
         logger.debug(f"Could not write LLM cache entry: {e}")
 
