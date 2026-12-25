@@ -18,15 +18,15 @@ langgraph==0.4.1
 langchain-core==0.3.56
 
 # ─── LLM Providers (Phase 2) ───
-anthropic>=0.52.0
-openai>=1.82.0
+anthropic>=0.52.0,<3
+openai>=1.82.0,<4
 
 # ─── Testing ───
 pytest==8.3.5
 pytest-asyncio==1.0.0
 
 # ─── Docker Sandbox (Phase 4) ───
-docker>=7.0.0
+docker>=7.0.0,<8
 
 # ─── Static analysis (fed to the agents; optional at runtime) ───
 ruff>=0.17,<1.0
