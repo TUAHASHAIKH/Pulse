@@ -40,6 +40,7 @@ FINDINGS_SCHEMA: dict = {
 }
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.settings_store import get_setting
+from app.utils.answers import as_confidence, as_line, as_text
 from app.utils.logger import setup_logger
 from app.utils.prompts import get_prompt_path
 from app.validation.finding_filters import apply_post_parse_filters
@@ -92,7 +93,9 @@ class BaseReviewer:
 
         return "\n".join(parts)
 
-    def _parse_findings(self, parsed_json: Optional[dict | list]) -> tuple[list[Finding], str]:
+    def _parse_findings(
+        self, parsed_json: Optional[dict | list], filtered: Optional[dict[str, int]] = None
+    ) -> tuple[list[Finding], str]:
         if parsed_json is None:
             return [], "Failed to parse LLM response as JSON"
 
@@ -109,34 +112,35 @@ class BaseReviewer:
                     + ", ".join(sorted(map(str, parsed_json))[:6]) + ")"
                 )
             raw_findings = parsed_json.get("findings") or []
-            summary = parsed_json.get("summary", "")
+            summary = as_text(parsed_json.get("summary"))
         else:
             return [], "Unexpected LLM response format"
 
         findings: list[Finding] = []
         for raw in raw_findings:
             try:
-                severity_str = raw.get("severity", "warning").lower()
                 try:
-                    severity = Severity(severity_str)
+                    severity = Severity(as_text(raw.get("severity"), "warning").strip().lower())
                 except ValueError:
                     severity = Severity.WARNING
 
                 findings.append(
                     Finding(
-                        file=raw.get("file", "unknown"),
-                        line=raw.get("line", 0),
+                        file=as_text(raw.get("file"), "unknown"),
+                        line=as_line(raw.get("line")),
                         severity=severity,
-                        category=raw.get("category", "unknown"),
-                        title=raw.get("title", "Untitled finding"),
-                        explanation=raw.get("explanation", ""),
-                        suggested_fix=raw.get("suggested_fix", ""),
-                        confidence=raw.get("confidence", 0.8),
-                        evidence=raw.get("evidence", ""),
+                        category=as_text(raw.get("category"), "unknown"),
+                        title=as_text(raw.get("title"), "Untitled finding"),
+                        explanation=as_text(raw.get("explanation")),
+                        suggested_fix=as_text(raw.get("suggested_fix")),
+                        confidence=as_confidence(raw.get("confidence"), 0.8),
+                        evidence=as_text(raw.get("evidence")),
                     )
                 )
             except Exception as e:
                 logger.warning(f"Skipping malformed finding: {e}")
+                if filtered is not None:
+                    filtered["unreadable"] = filtered.get("unreadable", 0) + 1
 
         return findings, summary
 
@@ -234,8 +238,8 @@ class BaseReviewer:
                         f"{self.agent_name}: reply still truncated but parseable — using it"
                     )
 
-            findings, summary = self._parse_findings(response.parsed_json)
             filtered: dict[str, int] = {}
+            findings, summary = self._parse_findings(response.parsed_json, filtered)
             findings = apply_post_parse_filters(findings, self.agent_name, filtered)
             summary = self._build_summary(findings, summary)
             duration = time.time() - start_time
