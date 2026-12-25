@@ -42,6 +42,19 @@ export interface Review {
   };
 }
 
+/** Not "localhost": that can mean ::1 first, where Pulse doesn't listen. */
+export const apiUrl = (port: number) => `http://127.0.0.1:${port}`;
+
+/** What the orchestrator says about itself, or null when none answers there. */
+export async function health(port: number): Promise<{ uptime_seconds: number } | null> {
+  try {
+    const res = await fetch(`${apiUrl(port)}/health`, { signal: AbortSignal.timeout(10_000) });
+    return res.ok ? await res.json() as { uptime_seconds: number } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The reason in an answer that is an error. FastAPI puts it in `detail`: a text, or a list of wrong fields. */
 function reason(status: number, text: string): string {
   let detail: unknown = text;

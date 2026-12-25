@@ -5,7 +5,7 @@
  * before attempting to start. Provides clear, actionable errors.
  */
 
-import { exec } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +19,7 @@ import {
   PULSE_DIM,
 } from "./ui.js";
 
-const execAsync = promisify(exec);
+const run = promisify(execFile);
 
 // ─── Individual Checks ───
 
@@ -37,22 +37,30 @@ export async function checkPython(): Promise<boolean> {
   }
 }
 
+/** Docker Desktop can also be installed without running. While it starts, it takes a call but doesn't answer. */
+export async function dockerState(): Promise<"running" | "stopped" | "missing"> {
+  try {
+    await run("docker", ["info"], { timeout: 10_000, windowsHide: true });
+    return "running";
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "stopped";
+  }
+}
+
 /**
- * Check that Docker is installed and the daemon is running.
- * This is optional — Pulse works without Docker (repair agent is just disabled).
+ * Docker is optional — without it, the Repair Agent's fixes are not tested.
  */
 export async function checkDocker(): Promise<boolean> {
-  try {
-    await execAsync("docker info");
-    printSuccess("Docker available (sandbox enabled)");
-    return true;
-  } catch {
+  const state = await dockerState();
+  if (state === "running") printSuccess("Docker available (sandbox enabled)");
+  else if (state === "stopped") printWarning("Docker is not running — sandbox disabled until you start it");
+  else {
     printWarning(
       "Docker not found — sandbox disabled\n" +
       "           Install: https://docker.com/products/docker-desktop/"
     );
-    return false;
   }
+  return state === "running";
 }
 
 /**

@@ -22,7 +22,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import treeKill from "tree-kill";
 import type { ChildProcess } from "node:child_process";
-import { postJson, type Finding, type Review, type Severity } from "../utils/api.js";
+import { apiUrl, health, postJson, type Finding, type Review, type Severity } from "../utils/api.js";
 import { changesSince, gitRoot, lastCommit, localChanges } from "../utils/git.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import { startOrchestrator } from "../utils/process.js";
@@ -50,14 +50,13 @@ export async function ciReviewCommand(options: CiOptions): Promise<void> {
     process.exit(2);
   }
   const port = options.port || 8000;
-  const baseUrl = `http://localhost:${port}`;
   process.env.LOG_LEVEL ||= "WARNING"; // keep a spawned orchestrator quiet
 
   let started: ChildProcess | null = null;
   let exitCode = 2;
   try {
     const projectRoot = await gitRoot();
-    if (!(await isHealthy(baseUrl))) {
+    if (!(await health(port))) {
       log(`No orchestrator on :${port} — starting one for this review...`);
       started = await prepareAndStart(projectRoot, port);
     }
@@ -69,7 +68,7 @@ export async function ciReviewCommand(options: CiOptions): Promise<void> {
       return;
     }
 
-    const data = await postJson<Review>(`${baseUrl}/api/review`, body);
+    const data = await postJson<Review>(`${apiUrl(port)}/api/review`, body);
 
     if (options.json) {
       await writeFile(options.json, JSON.stringify(data, null, 2), "utf-8");
@@ -131,14 +130,6 @@ async function buildRequest(options: CiOptions, projectRoot: string): Promise<Re
 }
 
 // ─── Orchestrator ───
-
-async function isHealthy(baseUrl: string): Promise<boolean> {
-  try {
-    return (await fetch(`${baseUrl}/health`)).ok;
-  } catch {
-    return false;
-  }
-}
 
 async function prepareAndStart(projectRoot: string, port: number): Promise<ChildProcess> {
   const { orchestratorDir } = resolvePaths();

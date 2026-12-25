@@ -31,7 +31,7 @@ import {
   PULSE_DIM,
   PULSE_RED,
 } from "../utils/ui.js";
-import { postJson, type Review } from "../utils/api.js";
+import { apiUrl, health, postJson, type Review } from "../utils/api.js";
 import { gitRoot, localChanges, newFiles, pushedChanges } from "../utils/git.js";
 import { resolvePaths } from "../utils/paths.js";
 import { showReview } from "../utils/results.js";
@@ -59,7 +59,7 @@ export async function reviewCommand(options: {
 }): Promise<void> {
   const orchestratorPort = options.port || 8000;
   const dashboardPort = 3000;
-  const baseUrl = `http://localhost:${orchestratorPort}`;
+  const baseUrl = apiUrl(orchestratorPort);
 
   // ── Pre-Push Mode ──
   if (options.push) {
@@ -73,13 +73,11 @@ export async function reviewCommand(options: {
   const healthSpinner = createSpinner("Connecting to orchestrator...");
   healthSpinner.start();
 
-  try {
-    const healthRes = await fetch(`${baseUrl}/health`);
-    if (!healthRes.ok) throw new Error("unhealthy");
+  if (await health(orchestratorPort)) {
     healthSpinner.succeed("Connected to orchestrator");
-  } catch {
+  } else {
     healthSpinner.fail(
-      `Could not connect to orchestrator at ${baseUrl}\n` +
+      `Could not connect to orchestrator at http://localhost:${orchestratorPort}\n` +
       '           Run "pulse start" first.'
     );
     process.exit(1);
@@ -253,7 +251,7 @@ async function handlePushReview(
 
   // ── Step 3: Check if orchestrator is already running ──
   let weSpawnedIt = false;
-  const isRunning = await isOrchestratorRunning(baseUrl);
+  const isRunning = await health(orchestratorPort);
 
   if (isRunning) {
     printInfo("Orchestrator already running — reusing it");
@@ -408,18 +406,6 @@ async function readPulseSettings(projectRoot: string): Promise<{
 }
 
 /**
- * Check if the orchestrator is already running.
- */
-async function isOrchestratorRunning(baseUrl: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${baseUrl}/health`);
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Auto-start the orchestrator + dashboard in the background.
  * Reuses the same startup logic as `pulse start`.
  */
@@ -457,7 +443,7 @@ async function autoStartPulse(
     dashboard.on("error", () => {});
 
     await waitForHealthy(
-      `http://localhost:${dashboardPort}`,
+      `http://127.0.0.1:${dashboardPort}`,
       30_000
     );
   }

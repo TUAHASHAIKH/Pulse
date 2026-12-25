@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import treeKill from "tree-kill";
+import { apiUrl } from "./api.js";
 import { getVenvPython } from "./python.js";
 import { prefixStream } from "./ui.js";
 import chalk from "chalk";
@@ -84,7 +85,7 @@ export async function startOrchestrator(opts: SpawnOptions, limitMs = 120_000): 
   child.once("error", (err) => (ended = err.message));
   child.once("exit", (code) => (ended ||= `it ended with code ${code}, the lines above say why`));
 
-  const healthy = await waitForHealthy(`http://127.0.0.1:${opts.orchestratorPort}/health`, limitMs, () => Boolean(ended));
+  const healthy = await waitForHealthy(`${apiUrl(opts.orchestratorPort)}/health`, limitMs, () => Boolean(ended));
   if (healthy && !ended) return child;
   const reason = ended || `it did not answer within ${limitMs / 1000} seconds`;
   if (child.pid && !ended) await killProcessTree(child.pid);

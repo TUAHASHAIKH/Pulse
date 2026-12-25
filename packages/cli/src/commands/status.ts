@@ -5,17 +5,11 @@
  * orchestrator, dashboard, Docker, and configuration.
  */
 
-import { exec } from "node:child_process";
-import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import {
-  printBanner,
-  printStatusTable,
-  printInfo,
-} from "../utils/ui.js";
-
-const execAsync = promisify(exec);
+import { health } from "../utils/api.js";
+import { dockerState } from "../utils/prereqs.js";
+import { printBanner, printStatusTable } from "../utils/ui.js";
 
 // ─── Status Command ───
 
@@ -31,64 +25,26 @@ export async function statusCommand(options: {
 
   const items: { label: string; status: string; detail?: string }[] = [];
 
-  // 1. Check orchestrator
-  try {
-    const res = await fetch(`http://localhost:${orchestratorPort}/health`);
-    const data = await res.json() as {
-      status: string;
-      version: string;
-      uptime_seconds: number;
-    };
+  const [orchestrator, dashboard, docker] = await Promise.all([
+    health(orchestratorPort),
+    fetch(`http://127.0.0.1:${dashboardPort}`, { signal: AbortSignal.timeout(10_000) }).then((res) => res.ok, () => false),
+    dockerState(),
+  ]);
 
-    const uptime = formatUptime(data.uptime_seconds);
-    items.push({
-      label: "Orchestrator",
-      status: "running",
-      detail: `localhost:${orchestratorPort}  uptime ${uptime}`,
-    });
-  } catch {
-    items.push({
-      label: "Orchestrator",
-      status: "stopped",
-      detail: "Not running",
-    });
-  }
+  // 1. Check orchestrator
+  items.push(orchestrator
+    ? { label: "Orchestrator", status: "running", detail: `localhost:${orchestratorPort}  uptime ${formatUptime(orchestrator.uptime_seconds)}` }
+    : { label: "Orchestrator", status: "stopped", detail: "Not running" });
 
   // 2. Check dashboard
-  try {
-    const res = await fetch(`http://localhost:${dashboardPort}`);
-    if (res.ok || res.status === 304) {
-      items.push({
-        label: "Dashboard",
-        status: "running",
-        detail: `localhost:${dashboardPort}`,
-      });
-    } else {
-      throw new Error("not ok");
-    }
-  } catch {
-    items.push({
-      label: "Dashboard",
-      status: "stopped",
-      detail: "Not running",
-    });
-  }
+  items.push(dashboard
+    ? { label: "Dashboard", status: "running", detail: `localhost:${dashboardPort}` }
+    : { label: "Dashboard", status: "stopped", detail: "Not running" });
 
   // 3. Check Docker
-  try {
-    await execAsync("docker info");
-    items.push({
-      label: "Docker",
-      status: "running",
-      detail: "Available (sandbox enabled)",
-    });
-  } catch {
-    items.push({
-      label: "Docker",
-      status: "warning",
-      detail: "Not found (sandbox disabled)",
-    });
-  }
+  items.push(docker === "running"
+    ? { label: "Docker", status: "running", detail: "Available (sandbox enabled)" }
+    : { label: "Docker", status: "warning", detail: `Not ${docker === "missing" ? "found" : "running"} (sandbox disabled)` });
 
   // 4. Check config
   const configPath = join(projectRoot, ".pulse", "config.json");

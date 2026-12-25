@@ -139,7 +139,7 @@ export async function startCommand(options: {
     });
 
     const dashboardHealthy = await waitForHealthy(
-      `http://localhost:${dashboardPort}`,
+      `http://127.0.0.1:${dashboardPort}`,
       30_000
     );
 
