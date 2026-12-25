@@ -27,16 +27,17 @@ export default function Dashboard() {
   const pulse = usePulseSocket();
   const { openReview: loadSavedReview, currentReview } = pulse;
 
+  // Why a review request ended without running a review (nothing changed, error, ...)
+  const [notice, setNotice] = useState<Notice | null>(null);
+
   /** Show a review's findings: the one on screen, or load it from .pulse/history. */
   const openReview = useCallback(
     async (reviewId: string) => {
       if (reviewId === currentReview?.reviewId || (await loadSavedReview(reviewId))) setView("findings");
+      else setNotice({ tone: "crit", text: "This review could not be opened. Is Pulse still running, and its file still in .pulse/history?" });
     },
     [currentReview?.reviewId, loadSavedReview]
   );
-
-  // Why a review request ended without running a review (nothing changed, error, ...)
-  const [notice, setNotice] = useState<Notice | null>(null);
 
   const startReview = useCallback(async (path: string, body: object) => {
     setNotice(null);

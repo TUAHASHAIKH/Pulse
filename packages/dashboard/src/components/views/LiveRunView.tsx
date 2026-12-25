@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Activity, Play, ScanSearch, Square } from "lucide-react";
 import { NeuralGraph } from "../NeuralGraph/NeuralGraph";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
-import { getOrchestratorUrl } from "../../lib/config";
+import { send } from "../../lib/api";
 import { clock, describeEvent, sourceLabel } from "../../lib/format";
 import type { usePulseSocket } from "../../lib/socket";
 import ui from "../ui/ui.module.css";
@@ -34,11 +34,8 @@ export function LiveRunView({
   const cancel = async () => {
     if (!currentReview) return;
     setCancelling(currentReview.reviewId);
-    try {
-      await fetch(`${getOrchestratorUrl()}/api/review/${encodeURIComponent(currentReview.reviewId)}/cancel`, { method: "POST" });
-    } catch {
-      setCancelling(null);
-    }
+    const { ok } = await send("POST", `/api/review/${encodeURIComponent(currentReview.reviewId)}/cancel`);
+    if (!ok) setCancelling(null);
   };
   const isCancelling = isActive && cancelling === currentReview?.reviewId;
 
