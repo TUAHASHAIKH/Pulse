@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from app.utils.files import decode
+
 PYTHON_EXTS = {"py", "pyi"}
 NODE_EXTS = {"js", "ts", "jsx", "tsx", "mjs", "cjs", "mts", "cts"}
 SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".pulse"}
@@ -93,10 +95,7 @@ def _read(path: Path) -> Optional[bytes]:
 
 
 def _text(path: Path) -> str:
-    data = _read(path) or b""
-    # `pip freeze > requirements.txt` in Windows PowerShell writes UTF-16
-    encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
-    return data.decode(encoding, errors="replace")
+    return decode(_read(path) or b"")
 
 
 def _folders_up(root: Path, file: str) -> list[Path]:
