@@ -30,3 +30,20 @@ def test_a_missing_agent_is_mentioned_next_to_the_findings():
 
 def test_nothing_to_review_is_said():
     assert "Nothing to review" in format_as_github_comment([])
+
+
+def test_fixes_without_a_test_are_listed_as_not_verified():
+    """They were left out, under an empty "Automated Fixes" heading."""
+    fix = repair(RepairStatus.UNVERIFIED, patch="--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-a\n+b\n", explanation="Use b")
+    gone = repair(RepairStatus.SKIPPED, finding_title="Old bug", error="The code is gone")
+    body = format_as_github_comment([AgentResult(agent_name="security", findings=[finding()])], [fix, gone])
+    assert "not verified by tests" in body and "+b" in body and "Use b" in body
+    assert "generated and verified" not in body
+    assert "Old bug" in body and "The code is gone" in body
+
+
+def test_a_failed_fix_stays_on_one_line():
+    fix = repair(RepairStatus.FAILED, error="3 attempts failed.\n\n# Traceback\n" + "x" * 900)
+    body = format_as_github_comment([AgentResult(agent_name="security", findings=[finding()])], [fix])
+    line = next(l for l in body.splitlines() if l.startswith("- ❌"))
+    assert "# Traceback" in line and len(line) < 400

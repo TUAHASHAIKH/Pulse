@@ -164,14 +164,17 @@ def _format_repair_section(repair_results: list[RepairResult]) -> str:
     lines = []
     lines.append("### 🔧 Automated Fixes\n")
 
-    succeeded = [r for r in repair_results if r.status.value == "succeeded"]
-    failed = [r for r in repair_results if r.status.value == "failed"]
+    def having(status: str) -> list[RepairResult]:
+        return [r for r in repair_results if r.status.value == status]
 
-    if succeeded:
-        lines.append(f"**{len(succeeded)} fix(es) generated and verified:**\n")
-
-        for repair in succeeded:
-            lines.append(f"#### ✅ Fix: {repair.finding_title}")
+    for icon, title, repairs in (
+        ("✅", "fix(es) generated and verified", having("succeeded")),
+        ("⚠️", "fix(es) written, but not verified by tests: read them before you use them", having("unverified")),
+    ):
+        if repairs:
+            lines.append(f"**{len(repairs)} {title}:**\n")
+        for repair in repairs:
+            lines.append(f"#### {icon} Fix: {repair.finding_title}")
             lines.append(f"**File:** `{repair.finding_file}`")
             lines.append(f"**Explanation:** {repair.explanation}")
             lines.append(f"**Confidence:** {repair.confidence:.0%}")
@@ -187,10 +190,15 @@ def _format_repair_section(repair_results: list[RepairResult]) -> str:
 
             lines.append("---\n")
 
-    if failed:
-        lines.append(f"\n**{len(failed)} issue(s) could not be auto-fixed:**\n")
-        for repair in failed:
-            lines.append(f"- ❌ {repair.finding_title} ({repair.finding_file}): {repair.error or 'Unknown error'}")
+    for icon, title, repairs in (
+        ("❌", "issue(s) could not be auto-fixed", having("failed")),
+        ("➖", "issue(s) did not need a fix any more", having("skipped")),
+    ):
+        if repairs:
+            lines.append(f"\n**{len(repairs)} {title}:**\n")
+        for repair in repairs:
+            reason = " ".join((repair.error or "Unknown error").split())  # one line, or the list breaks
+            lines.append(f"- {icon} {repair.finding_title} ({repair.finding_file}): {reason[:300]}")
 
     return "\n".join(lines)
 
