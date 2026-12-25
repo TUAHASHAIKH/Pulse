@@ -61,6 +61,25 @@ describe("which code is reviewed", { concurrency: 4 }, () => {
     for (const args of [[], ["--ci"]]) assert.match((await sentFrom(newFolder(), ...args)).out, /not a git repository/i);
   });
 
+  test("CI never passes because the clone is too short", async () => {
+    const folder = repository();
+    write(folder, { "app.py": "a = 2\n" });
+    git(folder, "commit", "-qam", "second");
+    const short = newFolder();
+    git(short, "clone", "-q", "--depth", "1", pathToFileURL(folder).href, "clone");
+    const { code, out } = await sentFrom(join(short, "clone"), "--ci");
+    assert.equal(code, 2, out);
+    assert.match(out, /fetch-depth: 0/);
+  });
+
+  test("CI reviews the last commit, also when it is the first one", async () => {
+    const folder = repository({ "app.py": "a = 1\n" });
+    assert.match((await sentFrom(folder, "--ci")).diff!, /new file[^]*\+a = 1/);
+    write(folder, { "app.py": "a = 2\n" });
+    git(folder, "commit", "-qam", "second");
+    assert.match((await sentFrom(folder, "--ci")).diff!, /-a = 1\n\+a = 2/);
+  });
+
   test("CI compares with a branch of any name", async () => {
     const folder = repository();
     const base = "release/1.0+ü#2&x";

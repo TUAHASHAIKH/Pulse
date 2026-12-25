@@ -37,6 +37,8 @@ export async function gitRoot(): Promise<string> {
 
 // ─── What Changed ───
 
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"; // git's name for "no files at all"
+
 /** Colours, other prefixes or an external program from the user's git settings would make a diff unreadable. */
 function diff(root: string, ...what: string[]): Promise<string> {
   return git(
@@ -66,10 +68,20 @@ export async function changesSince(root: string, base: string): Promise<string> 
   try {
     return await diff(root, `${base}...HEAD`);
   } catch (err) {
-    throw new Error(`can't compare with "${base}": ${(err as Error).message}`);
+    throw new Error(`can't compare with "${base}": ${(err as Error).message}${await shortClone(root)}`);
   }
 }
 
 export async function lastCommit(root: string): Promise<string> {
-  return (await exists(root, "HEAD~1")) ? diff(root, "HEAD~1", "HEAD") : "";
+  if (!(await exists(root, "HEAD"))) return "";
+  if (await exists(root, "HEAD~1")) return diff(root, "HEAD~1", "HEAD");
+  const hint = await shortClone(root);
+  if (hint) throw new Error(`there is nothing to compare the last commit with.${hint}`);
+  return diff(root, EMPTY_TREE, "HEAD");
+}
+
+/** CI systems often fetch the last commit only. A hint for that case, or nothing. */
+async function shortClone(root: string): Promise<string> {
+  const short = (await git(root, "rev-parse", "--is-shallow-repository")).trim() === "true";
+  return short ? " Only a part of the history is here: in GitHub Actions, give actions/checkout `fetch-depth: 0`." : "";
 }
