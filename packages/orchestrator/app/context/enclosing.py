@@ -194,7 +194,7 @@ def build_enclosing_context(files: dict[str, str], added_by_file: dict[str, list
             continue
         block = render_enclosing(path, source, regions, added)
         if total + len(block) > MAX_TOTAL_CHARS:
-            break
+            continue  # the next file may still fit
         parts.append(block)
         total += len(block)
     if not parts:

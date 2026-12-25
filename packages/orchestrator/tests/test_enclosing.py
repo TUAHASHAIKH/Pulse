@@ -84,3 +84,9 @@ def test_a_large_change_is_quick():
     start = time.perf_counter()
     regions = enclosing_regions("a.ts", "\n".join(source), list(range(2, len(source), 2)))
     assert time.perf_counter() - start < 1 and regions == [(1, 1200)]
+
+
+def test_one_long_block_does_not_hide_the_other_files():
+    long = "def f():\n" + "".join(f"    x{n} = '{'a' * 200}'\n" for n in range(70))
+    context = build_enclosing_context({"long.py": long, "short.py": PY}, {"long.py": [30], "short.py": [6]})
+    assert "short.py" in context and "long.py" not in context
