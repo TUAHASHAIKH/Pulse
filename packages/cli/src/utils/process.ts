@@ -6,14 +6,17 @@
  * and graceful shutdown.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { readFile, writeFile, unlink, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { promisify } from "node:util";
 import treeKill from "tree-kill";
 import { getVenvBin } from "./python.js";
 import { prefixStream } from "./ui.js";
 import chalk from "chalk";
+
+const run = promisify(execFile);
 
 // ─── Types ───
 
@@ -220,6 +223,33 @@ export async function killProcessTree(pid: number): Promise<void> {
       }
     });
   });
+}
+
+const IS_PULSE = /app\.main:app|dashboard.*server\.js|next start/;
+
+/** How the processes with these numbers were started. The ones that ended are left out. */
+async function commandLines(pids: number[]): Promise<Map<number, string>> {
+  const onWindows = process.platform === "win32";
+  const query = `Get-CimInstance Win32_Process -Filter '${pids.map((pid) => `ProcessId=${pid}`).join(" OR ")}'`;
+  const { stdout } = onWindows
+    ? await run("powershell", ["-NoProfile", "-Command", `${query} | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }`], { windowsHide: true })
+    : await run("ps", ["-o", "pid=,args=", "-p", pids.join(",")]).catch(() => ({ stdout: "" })); // "none of them" is an error
+  return new Map(stdout.split("\n").map((line) => line.trim().match(/^(\d+) (.+)$/)).filter((m) => m !== null).map((m) => [Number(m[1]), m[2]]));
+}
+
+/**
+ * Stops what `pulse start` wrote down and returns how much of it was running.
+ * After a crash or a restart of the computer, another program can have got the
+ * same number: only processes that really are Pulse are stopped.
+ */
+export async function stopPulse(projectRoot: string): Promise<number> {
+  const info = await readPidFile(projectRoot);
+  const pids = [info?.orchestratorPid, info?.dashboardPid].filter((pid): pid is number => Number.isInteger(pid));
+  const started = pids.length ? await commandLines(pids) : new Map<number, string>();
+  const ours = pids.filter((pid) => IS_PULSE.test(started.get(pid) ?? ""));
+  for (const pid of ours) await killProcessTree(pid);
+  await removePidFile(projectRoot);
+  return ours.length;
 }
 
 // ─── Health Polling ───

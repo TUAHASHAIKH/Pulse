@@ -2,65 +2,28 @@
  * Pulse CLI — `pulse stop`
  *
  * Gracefully stop all running Pulse processes.
- * Reads PIDs from .pulse/.pid.json and sends SIGTERM.
+ * Reads their numbers from .pulse/.pid.json.
  */
 
-import {
-  readPidFile,
-  removePidFile,
-  killProcessTree,
-} from "../utils/process.js";
-import {
-  printBanner,
-  printShutdown,
-  printWarning,
-  printError,
-  createSpinner,
-} from "../utils/ui.js";
+import { stopPulse } from "../utils/process.js";
+import { createSpinner, printBanner, printShutdown } from "../utils/ui.js";
 
 // ─── Stop Command ───
 
 export async function stopCommand(): Promise<void> {
-  const projectRoot = process.cwd();
-
   printBanner();
 
-  // 1. Read PID file
-  const pidInfo = await readPidFile(projectRoot);
-
-  if (!pidInfo) {
-    printWarning("No running Pulse instance found (.pulse/.pid.json not found)");
-    console.log();
-    return;
-  }
-
-  // 2. Kill processes
   const spinner = createSpinner("Stopping Pulse...");
   spinner.start();
-
   try {
-    // Kill orchestrator
-    if (pidInfo.orchestratorPid) {
-      await killProcessTree(pidInfo.orchestratorPid);
+    if (await stopPulse(process.cwd())) {
+      spinner.succeed("All processes terminated");
+      printShutdown();
+    } else {
+      spinner.info("Pulse is not running here. Run this in the folder where you started it.");
     }
-
-    // Kill dashboard
-    if (pidInfo.dashboardPid) {
-      await killProcessTree(pidInfo.dashboardPid);
-    }
-
-    // 3. Clean up PID file
-    await removePidFile(projectRoot);
-
-    spinner.succeed("All processes terminated");
-    printShutdown();
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    spinner.fail(`Error stopping Pulse: ${message}`);
-
-    // Clean up PID file anyway — processes might already be dead
-    await removePidFile(projectRoot);
-    printWarning("PID file cleaned up. Processes may have already stopped.");
-    console.log();
+    spinner.fail(`Error stopping Pulse: ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
   }
 }

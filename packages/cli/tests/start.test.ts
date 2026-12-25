@@ -35,7 +35,6 @@ async function start(program: string, limitMs?: number) {
 const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
 
 describe("starting and stopping", { skip, concurrency: 2 }, () => {
-
   test("the orchestrator learns the project and the port of the dashboard", async () => {
     const { child, port, projectRoot } = await start(ANSWERS.replace("STATUS", "200"));
     const env = await (await fetch(`http://127.0.0.1:${port}/health`)).json() as Record<string, string>;
@@ -56,5 +55,24 @@ describe("starting and stopping", { skip, concurrency: 2 }, () => {
     const { readFileSync } = await import("node:fs");
     await sleep(500);
     assert.equal(alive(Number(readFileSync(join(folder, "pid"), "utf-8"))), false);
+  });
+
+  test("pulse stop ends Pulse and nothing else", async () => {
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const { child } = await start(ANSWERS.replace("STATUS", "200"));
+    const folder = newFolder();
+    const pids = (orchestratorPid: number, dashboardPid: number) =>
+      write(folder, { ".pulse/.pid.json": JSON.stringify({ orchestratorPid, dashboardPid, startedAt: "" }) });
+
+    pids(child.pid!, other.pid!); // the dashboard ended, and another program got its number
+    assert.match((await pulse(["stop"], folder)).out, /terminated/);
+    await sleep(500);
+    assert.deepEqual([alive(child.pid!), alive(other.pid!)], [false, true]);
+    assert.equal(existsSync(join(folder, ".pulse/.pid.json")), false);
+
+    pids(other.pid!, other.pid!); // left over from before a restart of the computer
+    assert.match((await pulse(["stop"], folder)).out, /not running/);
+    assert.ok(alive(other.pid!));
+    other.kill();
   });
 });

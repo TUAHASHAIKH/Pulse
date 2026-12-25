@@ -38,6 +38,7 @@ import { showReview } from "../utils/results.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import {
   startOrchestrator,
+  stopPulse,
   spawnDashboard,
   writePidFile,
   waitForHealthy,
@@ -348,10 +349,7 @@ async function handlePushReview(
         const closeIt = await askQuestion("Close the dashboard now?", true);
         if (closeIt) {
           try {
-            const { killProcessTree, readPidFile } = await import("../utils/process.js");
-            const pids = await readPidFile(projectRoot);
-            if (pids?.orchestratorPid) await killProcessTree(pids.orchestratorPid);
-            if (pids?.dashboardPid) await killProcessTree(pids.dashboardPid);
+            await stopPulse(projectRoot);
           } catch {}
         }
       }
@@ -365,10 +363,7 @@ async function handlePushReview(
     const closeIt = await askQuestion("Close the dashboard before push completes?", true);
     if (closeIt) {
       try {
-        const { killProcessTree, readPidFile } = await import("../utils/process.js");
-        const pids = await readPidFile(projectRoot);
-        if (pids?.orchestratorPid) await killProcessTree(pids.orchestratorPid);
-        if (pids?.dashboardPid) await killProcessTree(pids.dashboardPid);
+        await stopPulse(projectRoot);
       } catch {}
     } else {
       printInfo("Dashboard running in background — run pulse stop when done");
