@@ -60,6 +60,16 @@ test("the hook lands where git looks for it", async () => {
   assert.notEqual(push(await withHook(folder), 0).pushed, null, "with core.hooksPath");
 });
 
+test("installing turns the review on, and status says so when it is off", async () => {
+  const folder = repository();
+  write(folder, { ".pulse/settings.json": '{"auto_review_push": false, "repair_concurrency": 1}' });
+  await withHook(folder);
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, ".pulse/settings.json"), "utf-8")), { auto_review_push: true, repair_concurrency: 1 });
+  assert.match((await pulse(["hooks", "status"], folder)).out, /active/);
+  write(folder, { ".pulse/settings.json": '{"auto_review_push": false}' });
+  assert.match((await pulse(["hooks", "status"], folder)).out, /switched off/);
+});
+
 test("an older hook of Pulse is replaced, somebody else's never", async () => {
   const folder = repository();
   write(folder, { ".git/hooks/pre-push": "#!/bin/sh\n# pulse-auto-review\nexit 1\n" });

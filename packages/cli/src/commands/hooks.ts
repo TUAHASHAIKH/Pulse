@@ -16,9 +16,10 @@
 
 import { existsSync } from "node:fs";
 import { readFile, writeFile, unlink, mkdir, chmod } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import { git } from "../utils/git.js";
+import { readJson } from "../utils/json.js";
 import {
   printBanner,
   printCompactBanner,
@@ -91,6 +92,20 @@ export async function hooksCommand(action: string): Promise<void> {
   }
 }
 
+/** `pulse review --push` reads this in the main folder of the repository, where git starts the hook. */
+async function settingsPath(): Promise<string> {
+  return join((await git(process.cwd(), "rev-parse", "--show-toplevel")).trim(), ".pulse", "settings.json");
+}
+
+/** Without this setting, which is off at first, the hook lets every push pass without a review. */
+async function switchOn(): Promise<void> {
+  const path = await settingsPath();
+  const settings = await readJson(path);
+  if (settings?.auto_review_push) return;
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify({ ...settings, auto_review_push: true }, null, 2), "utf-8");
+}
+
 /** Where git looks for the hook. Not always .git/hooks: worktrees and tools like husky have their own place. */
 async function prePushPath(): Promise<string | null> {
   try {
@@ -105,6 +120,7 @@ async function prePushPath(): Promise<string | null> {
 async function installHook(hookPath: string): Promise<void> {
   printBanner();
 
+  await switchOn();
   const existing = existsSync(hookPath) ? await readFile(hookPath, "utf-8") : "";
   if (existing === HOOK_CONTENT) {
     printSuccess("Pre-push hook is already installed.");
@@ -194,7 +210,8 @@ async function showHookStatus(hookPath: string): Promise<void> {
   const content = await readFile(hookPath, "utf-8");
 
   if (content.includes(HOOK_MARKER)) {
-    printHookStatus(true, true);
+    const settings = await readJson(await settingsPath());
+    printHookStatus(true, true, Boolean(settings?.auto_review_push));
   } else {
     printHookStatus(true, false);
   }

@@ -347,7 +347,7 @@ export function printShutdown(): void {
 
 // ─── Hook Status ───
 
-export function printHookStatus(installed: boolean, managed: boolean): void {
+export function printHookStatus(installed: boolean, managed: boolean, on = true): void {
   const width = 50;
 
   console.log();
@@ -363,13 +363,13 @@ export function printHookStatus(installed: boolean, managed: boolean): void {
   } else if (managed) {
     console.log(
       "  " + PULSE_DIM(BOX.v) + "  " +
-      PULSE_GREEN("●") + " " +
+      (on ? PULSE_GREEN : PULSE_AMBER)("●") + " " +
       chalk.white("Pre-push hook") + "  " +
-      PULSE_GREEN("active")
+      (on ? PULSE_GREEN("active") : PULSE_AMBER("installed, but switched off"))
     );
     console.log(
       "  " + PULSE_DIM(BOX.v) + "  " +
-      PULSE_DIM("  Code will be reviewed before every push")
+      PULSE_DIM(on ? "  Code will be reviewed before every push" : "  Switch it on with: pulse hooks install")
     );
   } else {
     console.log(
