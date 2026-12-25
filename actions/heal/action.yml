@@ -28,7 +28,7 @@ runs:
       shell: bash
       run: |
         python -m venv "$RUNNER_TEMP/pulse-venv"
-        "$RUNNER_TEMP/pulse-venv/bin/pip" install --quiet --disable-pip-version-check -r "$GITHUB_ACTION_PATH/../../packages/orchestrator/requirements.txt"
+        "$RUNNER_TEMP/pulse-venv/bin/pip" install --quiet --disable-pip-version-check --no-compile -r "$GITHUB_ACTION_PATH/../../packages/orchestrator/requirements.txt"
     - name: Repair the crash
       shell: bash
       # values go in as variables, never into the script itself
