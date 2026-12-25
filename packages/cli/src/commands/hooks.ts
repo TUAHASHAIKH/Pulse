@@ -46,11 +46,22 @@ ${HOOK_MARKER}
 # It auto-starts the dashboard, shows findings, and
 # asks you to confirm before the push proceeds.
 
-# Connect standard input to the terminal for interactive prompts
-exec < /dev/tty || true
+if ! command -v pulse >/dev/null 2>&1; then
+  echo "Pulse was not found, so this push is not reviewed. Install it: npm install -g pulse-agent" >&2
+  exit 0
+fi
+
+# What is being pushed: git tells its hooks, one line per branch
+PULSE_PUSHED_REFS=$(cat)
+export PULSE_PUSHED_REFS
+
+# Questions are answered in the terminal. The push button of an editor has none:
+# the default answers count then
+if ( : < /dev/tty ) 2>/dev/null; then
+  exec < /dev/tty
+fi
 
 pulse review --push
-exit $?
 `;
 
 // ─── Hooks Command ───
@@ -92,16 +103,14 @@ async function installHook(
 ): Promise<void> {
   printBanner();
 
-  // Check if hook already exists
-  if (existsSync(hookPath)) {
-    const existing = await readFile(hookPath, "utf-8");
-    if (existing.includes(HOOK_MARKER)) {
-      printWarning("Pre-push hook is already installed.");
-      printInfo("Run `pulse hooks uninstall` to remove it first.");
-      console.log();
-      return;
-    }
+  const existing = existsSync(hookPath) ? await readFile(hookPath, "utf-8") : "";
+  if (existing === HOOK_CONTENT) {
+    printSuccess("Pre-push hook is already installed.");
+    console.log();
+    return;
+  }
 
+  if (existing && !existing.includes(HOOK_MARKER)) {
     // There's an existing non-Pulse hook — don't overwrite it
     printWarning(
       "A pre-push hook already exists and was not created by Pulse."
@@ -127,7 +136,7 @@ async function installHook(
     // chmod may fail on Windows — that's fine, git handles it
   }
 
-  printInfoBox("HOOK INSTALLED", [
+  printInfoBox(existing ? "HOOK UPDATED" : "HOOK INSTALLED", [
     { key: "Type", value: "pre-push", color: "cyan" },
     { key: "Location", value: ".git/hooks/pre-push", color: "dim" },
     { key: "Trigger", value: "every git push", color: "green" },

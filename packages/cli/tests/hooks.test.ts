@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
+import { test } from "node:test";
+import { git, newFolder, pulse, repository, write } from "./helpers.js";
+
+const onWindows = process.platform === "win32";
+const GIT = execFileSync(onWindows ? "where" : "which", ["git"], { encoding: "utf-8" }).split(/\r?\n/).find((path) => !onWindows || path.includes("cmd"))!;
+
+/** Pushes to an empty repository without a terminal, like the button of an editor. `answer`: how the stand-in pulse ends. */
+function push(folder: string, answer: number | null, ...what: string[]): { ok: boolean; out: string; pushed: string | null } {
+  const bin = newFolder();
+  const saw = join(bin, "saw").replaceAll("\\", "/");
+  if (answer !== null) {
+    writeFileSync(join(bin, "pulse"), `#!/bin/sh\necho "$* | $PULSE_PUSHED_REFS" > "${saw}"\nexit ${answer}\n`);
+    chmodSync(join(bin, "pulse"), 0o755);
+  }
+  const remote = newFolder();
+  git(remote, "init", "-q", "--bare");
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
+  const PATH = [bin, dirname(GIT), ...(onWindows ? ["C:\\Windows\\System32"] : ["/usr/bin", "/bin"])].join(delimiter);
+  const done = spawnSync(GIT, ["push", "-q", remote, ...(what.length ? what : ["HEAD:refs/heads/main"])], { cwd: folder, env: { ...env, PATH }, encoding: "utf-8" });
+  return { ok: done.status === 0, out: done.stderr, pushed: existsSync(saw) ? readFileSync(saw, "utf-8") : null };
+}
+
+async function withHook(folder = repository()): Promise<string> {
+  const { code, out } = await pulse(["hooks", "install"], folder);
+  assert.equal(code, 0, out);
+  return folder;
+}
+
+test("the review decides about a push, also without a terminal", async () => {
+  const folder = await withHook();
+  const good = push(folder, 0);
+  assert.ok(good.ok, good.out);
+  assert.match(good.pushed!, /^review --push \| HEAD [0-9a-f]{40} refs\/heads\/main 0{40}/); // it learns what is pushed
+  assert.equal(push(folder, 1).ok, false);
+});
+
+test("without Pulse a push goes through and says that nothing was reviewed", async () => {
+  const { ok, out } = push(await withHook(), null);
+  assert.ok(ok, out);
+  assert.match(out, /not reviewed/);
+});
+
+test("an older hook of Pulse is replaced, somebody else's never", async () => {
+  const folder = repository();
+  write(folder, { ".git/hooks/pre-push": "#!/bin/sh\n# pulse-auto-review\nexit 1\n" });
+  assert.match((await pulse(["hooks", "install"], folder)).out, /updated/i);
+  assert.ok(push(folder, 0).ok);
+  write(folder, { ".git/hooks/pre-push": "#!/bin/sh\necho mine\n" });
+  assert.match((await pulse(["hooks", "install"], folder)).out, /not created by Pulse/);
+  assert.equal(readFileSync(join(folder, ".git/hooks/pre-push"), "utf-8"), "#!/bin/sh\necho mine\n");
+});
