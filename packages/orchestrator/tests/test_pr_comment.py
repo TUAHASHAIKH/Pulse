@@ -1,5 +1,8 @@
 """The comment Pulse writes on a pull request: honest, complete, and safe to post."""
 
+import asyncio
+
+from app.agents import fix_applicator
 from app.agents.formatter import format_as_github_comment
 from app.models.agent_models import AgentResult, Finding, RepairResult, RepairStatus
 
@@ -79,3 +82,31 @@ def test_patches_are_left_out_before_any_finding_is():
     fixes = [repair(RepairStatus.SUCCEEDED, finding_index=n, patch="+line\n" * 1500) for n in range(10)]
     body = format_as_github_comment([AgentResult(agent_name="security", findings=[finding(title="Only bug")])], fixes)
     assert len(body) < 65_536 and "Only bug" in body and "+line" not in body and "Pulse dashboard" in body
+
+
+PASSWORD = "letmein99"
+LEAK = finding(category="hardcoded-secret", title="Password in the code", explanation=f"'{PASSWORD}' is readable by everyone",
+               evidence=f'password = "{PASSWORD}"', suggested_fix='password = os.environ["DB_PASSWORD"]')
+LEAK_FIX = f'--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-password = "{PASSWORD}"\n+password = os.environ["DB_PASSWORD"]\n'
+
+
+def test_a_secret_is_not_repeated_in_the_comment():
+    """The comment would stay after the commit with the secret is removed."""
+    body = format_as_github_comment([AgentResult(agent_name="security", findings=[LEAK])], [repair(RepairStatus.SUCCEEDED, patch=LEAK_FIX)])
+    assert PASSWORD not in body
+    assert "Password in the code" in body and 'os.environ["DB_PASSWORD"]' in body
+
+
+def test_a_posted_fix_does_not_repeat_the_secret(monkeypatch):
+    posted = []
+
+    async def post(repo, number, body):
+        posted.append(body)
+        return {"html_url": "https://github.com/o/r/pull/1#c"}
+
+    monkeypatch.setattr(fix_applicator.github_client, "post_pr_comment", post)
+    key = "db-" + "Zk4t9QmX2vLw8RbN"  # looks random, so it is found without knowing the finding
+    asyncio.run(fix_applicator.post_as_pr_comment(LEAK_FIX.replace(PASSWORD, key), "Read it from the environment", "Password", "o/r", 1))
+    assert key not in posted[0] and "can't be applied" in posted[0]
+    asyncio.run(fix_applicator.post_as_pr_comment("--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n", "e", "t", "o/r", 1))
+    assert "git apply fix.patch" in posted[1]

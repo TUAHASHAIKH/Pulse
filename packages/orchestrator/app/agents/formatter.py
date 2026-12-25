@@ -13,6 +13,7 @@ experience regardless of which agent produced them.
 import re
 
 from app.models.agent_models import AgentResult, Finding, Severity, RepairResult
+from app.validation.secret_scrub import scrub_record
 
 
 COMMENT_LIMIT = 65_000  # GitHub refuses comments over 65,536 characters
@@ -55,9 +56,15 @@ def format_as_github_comment(
 
     Produces a clean, scannable Markdown comment that groups
     findings by severity and includes suggested fixes.
-    Optionally includes repair patches if available.
+    Optionally includes repair patches if available. A secret that a finding is
+    about is never repeated: the comment would outlive the commit with the secret.
     """
-    repairs = repair_results or []
+    clean = scrub_record({
+        "results": [r.model_dump(mode="json") for r in results],
+        "repair_results": [r.model_dump(mode="json") for r in repair_results or []],
+    })
+    results = [AgentResult.model_validate(r) for r in clean["results"]]
+    repairs = [RepairResult.model_validate(r) for r in clean["repair_results"]]
     body = _compose(results, repairs)
     if len(body) > COMMENT_LIMIT:  # the patches first: they are in the dashboard too
         body = _compose(results, [r.model_copy(update={"patch": ""}) for r in repairs], shortened=True)

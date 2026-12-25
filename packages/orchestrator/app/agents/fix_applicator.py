@@ -21,7 +21,7 @@ from app.agents.formatter import code_block, plain
 from app.models.agent_models import FixApplicationResponse
 from app.integrations.github_client import github_client
 from app.utils.logger import setup_logger
-from app.validation.secret_scrub import is_scrubbed
+from app.validation.secret_scrub import is_scrubbed, scrub
 
 logger = setup_logger("pulse.fix")
 
@@ -377,6 +377,16 @@ async def post_as_pr_comment(
     """
     logger.info(f"Posting fix as PR comment on {repo}#{pr_number}...")
 
+    # A comment stays when the commit with the secret is removed
+    shown = scrub(patch)
+    how_to_apply = (
+        f"*To apply this fix locally, run:*\n"
+        f"```bash\n"
+        f"# Save the patch from above to a file, then:\n"
+        f"git apply fix.patch\n"
+        f"```\n"
+    ) if shown == patch else "*The secret was removed from this patch, so it can't be applied as it is.*\n"
+
     # Format the comment
     comment_body = (
         f"## 🔧 Pulse Repair Agent — Suggested Fix\n\n"
@@ -384,14 +394,10 @@ async def post_as_pr_comment(
         f"**Explanation:** {plain(explanation)}\n\n"
         f"<details>\n"
         f"<summary>📋 View Patch</summary>\n\n"
-        f"{code_block(patch, 'diff')}\n\n"
+        f"{code_block(shown, 'diff')}\n\n"
         f"</details>\n\n"
         f"---\n"
-        f"*To apply this fix locally, run:*\n"
-        f"```bash\n"
-        f"# Save the patch from above to a file, then:\n"
-        f"git apply fix.patch\n"
-        f"```\n"
+        f"{how_to_apply}"
     )
 
     try:
