@@ -180,7 +180,7 @@ class Guard:
         app.last_kind = problem.kind
 
     def _open(self, app: _Watched, now: float, snapshot: Snapshot, problem: Problem, lines: list[LogLine]) -> None:
-        decision = decide(problem, snapshot.release, self.store.last_good(app.name, snapshot.release), snapshot.running)
+        decision = decide(problem, snapshot.release, self.store.last_good(app.name, snapshot.release), snapshot.running or snapshot.restarting)
         if is_recent(problem, snapshot.release):
             self.store.blame(app.name, snapshot.release)
         app.incident = Incident(

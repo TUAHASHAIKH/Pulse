@@ -24,6 +24,8 @@ class Snapshot(BaseModel):
     instance: str                 # container id: a new one means a new deployment
     release: Release
     running: bool = True
+    restarting: bool = False      # stopped, but the platform will start it again
+    cannot_start: str = ""        # why the platform can't even start it
     health: str = "none"          # healthy | unhealthy | starting | none
     failing_since: Optional[float] = None  # when the health check first failed, if it still does
     memory: int = 0               # bytes in use, 0 when unknown
@@ -35,6 +37,7 @@ class Exit(BaseModel):
     at: float
     code: int = 0
     out_of_memory: bool = False
+    source: str = ""              # which copy of the app, when there are several
 
 
 class LogError(BaseModel):
@@ -53,6 +56,7 @@ class LogError(BaseModel):
 
 class Kind(str, Enum):
     CRASH_LOOP = "crash_loop"
+    CANNOT_START = "cannot_start"
     BAD_CONFIG = "bad_config"
     STOPPED = "stopped"
     OUT_OF_MEMORY = "out_of_memory"
@@ -89,7 +93,7 @@ class ActionFailed(Exception):
 class ActionTaken(BaseModel):
     at: float
     action: Action
-    worked: bool                  # Docker did it; whether it helped shows in the status
+    worked: bool                  # the platform did it; whether it helped shows in the status
     seconds: float = 0
     detail: str = ""
 

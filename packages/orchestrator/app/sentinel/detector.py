@@ -46,6 +46,7 @@ class AppHistory:
         return (
             self._out_of_memory(now)
             or self._crash(now, snapshot)
+            or self._cannot_start(now, snapshot)
             or self._repeated_error()
             or self._leak(now, snapshot)
             or self._unhealthy(now, snapshot)
@@ -60,8 +61,9 @@ class AppHistory:
     def _crash(self, now: float, snapshot: Snapshot) -> Optional[Problem]:
         if not self.exits:
             return None
-        looping = len(self.exits) >= CRASH_COUNT and now - self.exits[-1].at <= CRASH_QUIET
-        if not looping and (snapshot.running or now - self.exits[-1].at < 5):
+        copies = Counter(e.source for e in self.exits)
+        looping = max(copies.values()) >= CRASH_COUNT and now - self.exits[-1].at <= CRASH_QUIET
+        if not looping and (snapshot.running or snapshot.restarting or now - self.exits[-1].at < 5):
             return None  # one crash and back up, or about to be restarted
         error = self.errors[-1] if self.errors else None
         since = self.exits[0].at
@@ -71,6 +73,11 @@ class AppHistory:
         if looping:
             return Problem(kind=Kind.CRASH_LOOP, title=f"Keeps crashing{what}", since=since, error=error)
         return Problem(kind=Kind.STOPPED, title=f"Crashed and did not come back{what}", since=since, error=error)
+
+    def _cannot_start(self, now: float, snapshot: Snapshot) -> Optional[Problem]:
+        if not snapshot.cannot_start:
+            return None
+        return Problem(kind=Kind.CANNOT_START, title=f"Can't start: {snapshot.cannot_start}", since=min(now, snapshot.release.created_at))
 
     def _repeated_error(self) -> Optional[Problem]:
         if not self.errors:
