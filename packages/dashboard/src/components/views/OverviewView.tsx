@@ -5,6 +5,7 @@ import { Play, ScanSearch } from "lucide-react";
 import { PageHeader } from "../ui/PageHeader";
 import { getOrchestratorUrl } from "../../lib/config";
 import { agentLabel, duration, sourceLabel, timeAgo } from "../../lib/format";
+import { usePushHook } from "../../lib/hook";
 import type { ReviewSummary, usePulseSocket } from "../../lib/socket";
 import ui from "../ui/ui.module.css";
 import styles from "./Overview.module.css";
@@ -39,6 +40,7 @@ export function OverviewView({
       .catch(() => setSettings(null));
   }, [isConnected]);
 
+  const hookMissing = usePushHook(isConnected) === false;
   const last = reviewHistory[0];
   const isActive = currentReview?.isActive ?? false;
   const model = Object.values(metrics.agentTokens).find((a) => a.model)?.model;
@@ -63,12 +65,14 @@ export function OverviewView({
       <section aria-label="Status" className={styles.stats}>
         <div className={styles.stat}>
           <div className={ui.label}>Pre-push hook</div>
-          <div className={styles.statValue} style={{ color: settings?.auto_review_push ? "var(--ok)" : "var(--text-dim)" }}>
-            {settings == null ? "—" : settings.auto_review_push ? "On" : "Off"}
+          <div className={styles.statValue} style={{ color: !settings?.auto_review_push ? "var(--text-dim)" : hookMissing ? "var(--warn)" : "var(--ok)" }}>
+            {settings == null ? "—" : !settings.auto_review_push ? "Off" : hookMissing ? "Not installed" : "On"}
           </div>
           <div className={styles.statNote}>
             {settings == null
               ? "Settings unavailable while offline"
+              : settings.auto_review_push && hookMissing
+              ? "Run `pulse hooks install` once in this project"
               : settings.auto_review_push
                 ? settings.block_push
                   ? "Asks before pushing when issues are found"

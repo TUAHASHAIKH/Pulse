@@ -5,6 +5,7 @@ import { Settings as SettingsIcon } from "lucide-react";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { send } from "../../lib/api";
 import { getOrchestratorUrl } from "../../lib/config";
+import { usePushHook } from "../../lib/hook";
 import ui from "../ui/ui.module.css";
 import styles from "./Settings.module.css";
 
@@ -63,6 +64,7 @@ const DELIVERY: { id: Settings["fix_delivery"]; label: string; hint: string }[] 
 ];
 
 export function SettingsView({ isConnected }: { isConnected: boolean }) {
+  const hookMissing = usePushHook(isConnected) === false;
   const [saved, setSaved] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -128,7 +130,7 @@ export function SettingsView({ isConnected }: { isConnected: boolean }) {
 
         <div className={styles.sections}>
           <Section id="push" title="Git push" desc="Review your changes automatically before every push">
-            <Toggle label="Review before push" hint="Runs Pulse from a pre-push hook in this repository" checked={draft.auto_review_push} onChange={(v) => set("auto_review_push", v)} />
+            <Toggle label="Review before push" hint={hookMissing ? "The hook is not there yet: run `pulse hooks install` once in this project" : "Runs Pulse from a pre-push hook in this repository"} checked={draft.auto_review_push} onChange={(v) => set("auto_review_push", v)} />
             <Toggle label="Ask before pushing when issues are found" hint="When off, the push always continues and findings are only shown" checked={draft.block_push} onChange={(v) => set("block_push", v)} />
           </Section>
 

@@ -45,7 +45,7 @@ from app.agents.review_runner import run_review, get_review, cancel_review, acti
 from app.agents import full_audit
 from app.agents import on_demand_repair
 from app.agents import batch_apply
-from app.context.local_changes import local_changes
+from app.context.local_changes import local_changes, push_hook_installed
 from app.integrations import llm_cache
 from app import history_store
 from app.heal import incident_log
@@ -394,6 +394,12 @@ async def apply_all_fixes(request: ApplyAllRequest):
 async def get_settings():
     """Get current user settings."""
     return settings_store.load_settings()
+
+
+@app.get("/api/push-hook", tags=["Settings"])
+def push_hook():
+    """The setting `auto_review_push` alone does nothing: git also needs the hook."""
+    return {"installed": push_hook_installed(get_project_root() or str(Path.cwd()))}
 
 
 @app.post("/api/settings", tags=["Settings"])

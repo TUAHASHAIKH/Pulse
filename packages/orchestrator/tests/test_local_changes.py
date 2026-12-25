@@ -98,3 +98,13 @@ def test_the_list_of_reviews_says_what_started_them(project, review, monkeypatch
     monkeypatch.setattr(main, "run_review", run_review)
     TestClient(main.app).post("/api/review", json={"diff": "+x", "project_root": str(project)})
     assert seen == ["cli"]
+
+
+@pytest.mark.parametrize("hook, installed", [(None, False), ("#!/bin/sh\nnpm test\n", False), ("#!/bin/sh\npulse review --push || exit $?\n", True)])
+def test_the_dashboard_knows_whether_a_push_is_reviewed(project, monkeypatch, hook, installed):
+    """The setting was shown as "On" while git had no hook to start Pulse with."""
+    monkeypatch.setattr(main, "get_project_root", lambda: str(project))
+    if hook:
+        (project / ".git" / "hooks").mkdir(exist_ok=True)
+        (project / ".git" / "hooks" / "pre-push").write_text(hook, encoding="utf-8")
+    assert TestClient(main.app).get("/api/push-hook").json() == {"installed": installed}
