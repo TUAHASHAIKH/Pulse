@@ -300,9 +300,9 @@ def test_crashed_review_is_announced_as_failed(monkeypatch):
             raise RuntimeError("boom")
 
     monkeypatch.setattr(review_runner, "review_graph", BrokenGraph())
-    with pytest.raises(RuntimeError):
-        asyncio.run(review_runner.run_review(ReviewRequest(diff=DIFF, source=ReviewSource.MANUAL)))
+    r = asyncio.run(review_runner.run_review(ReviewRequest(diff=DIFF, source=ReviewSource.MANUAL)))
     assert events[-1][0] == "review_failed" and events[-1][1]["error"] == "boom"
+    assert (r.status, r.message, r.review_id) == ("error", "boom", events[-1][1]["review_id"])  # not just "Internal Server Error"
 
 
 @pytest.mark.parametrize("files,routes", [

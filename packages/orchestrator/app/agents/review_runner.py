@@ -118,14 +118,18 @@ async def run_review(request: ReviewRequest) -> ReviewAPIResponse:
         # review_started was already sent, so a failure must be announced too;
         # otherwise the dashboard shows the review as running forever.
         error = task.exception()
-        message = str(error) if error else task.result().message
-        if error or task.result().status == "error":
+        if error:
+            logger.error(f"Review {review_id} stopped unexpectedly", exc_info=error)
+            response = ReviewAPIResponse(status="error", review_id=review_id, message=str(error) or type(error).__name__)
+        else:
+            response = task.result()
+        if response.status == "error":
             await emit_event("review_failed", {
                 "review_id": review_id,
                 "source": request.source.value,
-                "error": message,
+                "error": response.message,
             })
-        return task.result()
+        return response
 
     logger.info(f"Review {review_id} cancelled")
     await emit_event("review_cancelled", {
