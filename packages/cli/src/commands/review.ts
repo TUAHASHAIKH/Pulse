@@ -251,7 +251,7 @@ async function handlePushReview(
     startSpinner.start();
 
     try {
-      await autoStartPulse(projectRoot, orchestratorPort, dashboardPort);
+      await autoStartPulse(projectRoot, orchestratorPort, dashboardPort, (text) => startSpinner.start(text));
       weSpawnedIt = true;
       startSpinner.succeed("Pulse started (orchestrator + dashboard)");
     } catch (err: unknown) {
@@ -389,7 +389,8 @@ async function readPulseSettings(projectRoot: string): Promise<{
 async function autoStartPulse(
   projectRoot: string,
   orchestratorPort: number,
-  dashboardPort: number
+  dashboardPort: number,
+  say: (text: string) => void
 ): Promise<void> {
   const paths = resolvePaths();
 
@@ -398,7 +399,7 @@ async function autoStartPulse(
 
   // Install dependencies
   const requirementsPath = join(paths.orchestratorDir, "requirements.txt");
-  await installDeps(venvPath, requirementsPath);
+  await installDeps(venvPath, requirementsPath, say);
 
   // Spawn options
   const spawnOpts: SpawnOptions = {

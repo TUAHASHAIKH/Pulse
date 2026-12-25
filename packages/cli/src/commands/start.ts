@@ -89,7 +89,7 @@ export async function startCommand(options: {
 
   try {
     const requirementsPath = join(paths.orchestratorDir, "requirements.txt");
-    const installed = await installDeps(venvPath, requirementsPath);
+    const installed = await installDeps(venvPath, requirementsPath, (text) => depsSpinner.start(text));
 
     if (installed) {
       depsSpinner.succeed("Python dependencies installed");

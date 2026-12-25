@@ -15,7 +15,7 @@ export async function runModule(name: string, module: string, args: string[]): P
   let python: string;
   try {
     const venvPath = await ensureVenv(projectRoot);
-    await installDeps(venvPath, join(orchestratorDir, "requirements.txt"));
+    await installDeps(venvPath, join(orchestratorDir, "requirements.txt"), (text) => spinner.start(text));
     python = getVenvPython(venvPath);
     spinner.succeed(`${name} is ready`);
   } catch (err: unknown) {

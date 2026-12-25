@@ -135,7 +135,7 @@ async function buildRequest(options: CiOptions, projectRoot: string): Promise<Re
 async function prepareAndStart(projectRoot: string, port: number): Promise<ChildProcess> {
   const { orchestratorDir } = resolvePaths();
   const venvPath = await ensureVenv(projectRoot);
-  await installDeps(venvPath, join(orchestratorDir, "requirements.txt"));
+  await installDeps(venvPath, join(orchestratorDir, "requirements.txt"), log);
   return startOrchestrator({ projectRoot, orchestratorPort: port, dashboardPort: 0, venvPath, orchestratorDir, dashboardDir: "" });
 }
 

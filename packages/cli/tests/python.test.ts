@@ -14,15 +14,18 @@ test("the Python environment repairs itself", async () => {
   const project = newFolder();
   write(project, { "requirements.txt": "# one\n", ".pulse/.venv/pyvenv.cfg": "home = /gone\n" }); // interrupted, or its Python is gone
   const venv = await ensureVenv(project);
-  assert.equal(await installDeps(venv, join(project, "requirements.txt")), true);
-  assert.equal(await installDeps(venv, join(project, "requirements.txt")), false);
+  const said: string[] = [];
+  assert.equal(await installDeps(venv, join(project, "requirements.txt"), (text) => said.push(text)), true);
+  assert.equal(await installDeps(venv, join(project, "requirements.txt"), (text) => said.push(text)), false);
+  assert.equal(said.length, 1); // it takes minutes, so whoever waits is told, but only when there is something to install
+  assert.match(said[0]!, /first time.*minutes/);
   assert.ok(existsSync(join(venv, ".deps-hash"))); // deleted together with the environment, so both are made again
 
   const moved = `${project} moved`;
   renameSync(project, moved);
   write(moved, { "requirements.txt": "# two\n" });
-  assert.equal(await installDeps(await ensureVenv(moved), join(moved, "requirements.txt")), true);
+  assert.equal(await installDeps(await ensureVenv(moved), join(moved, "requirements.txt"), () => {}), true);
 
   write(moved, { "requirements.txt": "no-such-package-of-pulse @ file:///nowhere\n" });
-  await assert.rejects(installDeps(await ensureVenv(moved), join(moved, "requirements.txt")), /ERROR/);
+  await assert.rejects(installDeps(await ensureVenv(moved), join(moved, "requirements.txt"), () => {}), /ERROR/);
 });

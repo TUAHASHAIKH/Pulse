@@ -70,15 +70,17 @@ export async function ensureVenv(projectRoot: string): Promise<string> {
 
 /**
  * Installs requirements.txt, unless exactly this list is installed already.
- * Returns whether it had to. pip runs as a module of Python: pip.exe stops
- * working when the project folder is moved or renamed.
+ * Returns whether it had to; `say` is told before the long wait. pip runs as a
+ * module of Python: pip.exe stops working when the project folder is moved or
+ * renamed.
  */
-export async function installDeps(venvPath: string, requirementsPath: string): Promise<boolean> {
+export async function installDeps(venvPath: string, requirementsPath: string, say: (text: string) => void): Promise<boolean> {
   const wanted = createHash("sha256").update(await readFile(requirementsPath)).digest("hex");
   const noted = join(venvPath, ".deps-hash"); // in the environment itself: a new one has to be filled again
   const installed = existsSync(noted) ? await readFile(noted, "utf-8") : "";
   if (installed.trim() === wanted) return false;
 
+  say("Installing the Python packages. This is only needed the first time and takes a few minutes...");
   try {
     await run(getVenvPython(venvPath), ["-m", "pip", "install", "--disable-pip-version-check", "-r", requirementsPath], {
       windowsHide: true,
