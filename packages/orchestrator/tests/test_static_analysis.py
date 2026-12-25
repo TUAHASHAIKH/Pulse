@@ -7,6 +7,7 @@ Fake credentials are assembled at runtime so no key-shaped literal is committed.
 
 import importlib.util
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ import pytest
 from app.context.diff_parser import parse_diff
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.static_analysis import merge_static_findings, run_static_analysis
+from app.static_analysis import analyzer, tools
 from app.static_analysis.analyzer import format_signals
 from app.static_analysis.models import StaticFinding
 from app.static_analysis.secrets_scanner import scan_secrets
@@ -216,3 +218,28 @@ def test_generic_tool_category_without_shared_words_is_still_added():
     results = [AgentResult(agent_name="security", findings=[other], summary="")]
     merged = merge_static_findings(results, [_bandit_md5()])
     assert len(merged[0].findings) == 2
+
+
+# ─── many files ───
+
+def test_tools_run_side_by_side_and_late_files_are_reported(tmp_path, monkeypatch):
+    """One tool waited for the other, and files after the 50th were dropped without a word."""
+    def slow(files, root):
+        time.sleep(0.3)
+        return [], True
+
+    for name in ("run_ruff", "run_bandit", "run_eslint"):
+        monkeypatch.setattr(tools, name, slow)
+    monkeypatch.setattr(analyzer, "MAX_FILES", 3)
+    root, _, changed, parsed = _project(tmp_path, {f: (None, "x = 1\n") for f in ("a.py", "b.py", "c.ts", "d.py")})
+    start = time.perf_counter()
+    report = run_static_analysis(changed, str(root), parsed)
+    assert time.perf_counter() - start < 0.8
+    assert report.files_skipped == ["d.py"] and {"ruff", "bandit", "eslint"} <= set(report.tools_run)
+
+
+@pytest.mark.skipif(not (HAS_RUFF and HAS_BANDIT), reason="needs ruff and bandit")
+def test_a_file_in_a_folder_that_begins_with_a_dash(tmp_path):
+    root, _, changed, parsed = _project(tmp_path, {"-x/a b.py": (None, "import pickle\nprint(missing)\npickle.loads(input())\n")})
+    found = {(f.tool, f.file, f.line) for f in run_static_analysis(changed, str(root), parsed).findings}
+    assert {("ruff", "-x/a b.py", 2), ("bandit", "-x/a b.py", 3)} <= found

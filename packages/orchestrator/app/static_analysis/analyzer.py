@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -31,7 +32,8 @@ from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.static")
 
-MAX_FILES = 50
+MAX_FILES = 200
+WORKERS = 4
 MAX_FILE_BYTES = 300 * 1024
 MAX_SIGNALS_PER_AGENT = 25
 COVER_LINE_DISTANCE = 3
@@ -71,6 +73,7 @@ def run_static_analysis(
     root = Path(project_root)
 
     contents: dict[str, str] = {}
+    report.files_skipped += changed_files[MAX_FILES:]
     for rel in changed_files[:MAX_FILES]:
         rel = rel.replace("\\", "/")
         path = root / rel
@@ -90,26 +93,28 @@ def run_static_analysis(
     report.files_scanned = list(contents)
 
     raw: list[StaticFinding] = []
-    for rel, content in contents.items():
-        raw.extend(tools.run_syntax(rel, content))
-        raw.extend(scan_secrets(content, rel))
-    report.tools_run += ["syntax", "secrets"]
-
     py_files = [root / rel for rel in contents if Path(rel).suffix.lower() in tools.PY_EXTS]
     js_files = [root / rel for rel in contents if Path(rel).suffix.lower() in tools.JS_EXTS]
-    for name, runner, files in (
-        ("ruff", tools.run_ruff, py_files),
-        ("bandit", tools.run_bandit, py_files),
-        ("eslint", tools.run_eslint, js_files),
-    ):
-        if not files:
-            continue
-        found, ran = runner(files, root)
-        if ran:
-            report.tools_run.append(name)
+    # every tool is a program of its own, and JavaScript needs one per file: side by side
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        linters = {
+            name: pool.submit(runner, files, root)
+            for name, runner, files in (
+                ("ruff", tools.run_ruff, py_files),
+                ("bandit", tools.run_bandit, py_files),
+                ("eslint", tools.run_eslint, js_files),
+            )
+            if files
+        }
+        for syntax in pool.map(tools.run_syntax, contents, contents.values()):
+            raw.extend(syntax)
+        for rel, content in contents.items():
+            raw.extend(scan_secrets(content, rel))
+        report.tools_run += ["syntax", "secrets"]
+        for name, job in linters.items():
+            found, ran = job.result()
+            (report.tools_run if ran else report.tools_unavailable).append(name)
             raw.extend(found)
-        else:
-            report.tools_unavailable.append(name)
 
     added_line_numbers = {
         path: {num for num, _ in lines} for path, lines in parsed.added_lines.items()

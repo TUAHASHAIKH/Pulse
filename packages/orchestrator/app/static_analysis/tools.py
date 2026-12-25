@@ -44,9 +44,14 @@ def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str] | None:
         return None
 
 
+def _args(files: list[Path], root: Path) -> list[str]:
+    """Short names: Windows allows 32,000 characters in a command. "./" because a name can begin with "-"."""
+    return [f"./{f.relative_to(root).as_posix()}" for f in files]
+
+
 def _rel(path_str: str, root: Path) -> str:
     try:
-        return Path(path_str).resolve().relative_to(root.resolve()).as_posix()
+        return (root / path_str).resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
         return Path(path_str).as_posix()
 
@@ -90,7 +95,7 @@ def run_ruff(files: list[Path], root: Path) -> tuple[list[StaticFinding], bool]:
         return [], False
     proc = _run(
         [sys.executable, "-m", "ruff", "check", "--isolated", "--no-cache", "--exit-zero",
-         "--select", RUFF_SELECT, "--output-format", "json", *[str(f) for f in files]],
+         "--select", RUFF_SELECT, "--output-format", "json", *_args(files, root)],
         root,
     )
     if proc is None:
@@ -138,7 +143,7 @@ BANDIT_CONFIDENCE = {"HIGH": 0.9, "MEDIUM": 0.7, "LOW": 0.5}
 def run_bandit(files: list[Path], root: Path) -> tuple[list[StaticFinding], bool]:
     if not files or not _module_available("bandit"):
         return [], False
-    proc = _run([sys.executable, "-m", "bandit", "-f", "json", "-q", *[str(f) for f in files]], root)
+    proc = _run([sys.executable, "-m", "bandit", "-f", "json", "-q", *_args(files, root)], root)
     if proc is None:
         return [], False
     try:
@@ -194,7 +199,7 @@ def run_eslint(files: list[Path], root: Path) -> tuple[list[StaticFinding], bool
     entry = _eslint_entry(root)
     if not files or not node or not entry:
         return [], False
-    proc = _run([node, str(entry), "--format", "json", *[str(f) for f in files]], root)
+    proc = _run([node, str(entry), "--format", "json", *_args(files, root)], root)
     if proc is None:
         return [], False
     try:
