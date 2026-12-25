@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { pushedChanges } from "../src/utils/git.js";
-import { git, newFolder, pulse, repository, write } from "./helpers.js";
+import { finding, git, newFolder, orchestrator, pulse, repository, review, write } from "./helpers.js";
 
 const NONE = "0".repeat(40);
 const files = (diff: string) => [...diff.matchAll(/^\+\+\+ b\/(\S+)/gm)].map((match) => match[1]).sort();
@@ -84,6 +84,17 @@ describe("what a push publishes", { concurrency: 4 }, () => {
     const folder = repository();
     commit(folder, "b.py");
     assert.deepEqual(files(await pushedChanges(folder, `refs/heads/main ${head(folder)} refs/heads/main ${"a".repeat(40)}`)), ["app.py", "b.py"]);
+  });
+
+  test("a push that is blocked without a terminal says how to go on", async () => {
+    const folder = pushed();
+    commit(folder, "new.py");
+    write(folder, { ".pulse/settings.json": "\uFEFF" + JSON.stringify({ auto_review_push: true }) }); // saved with Notepad
+    const server = await orchestrator(review([{ agent_name: "security", findings: [finding()] }]));
+    const { code, out } = await pulse(["review", "--push", "--port", server.port], folder, { BROWSER: "none" });
+    server.close();
+    assert.equal(code, 1, out);
+    assert.match(out, /git push --no-verify/);
   });
 
   test("Pulse is not started when there is nothing to review", async () => {

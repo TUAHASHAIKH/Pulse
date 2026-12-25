@@ -11,8 +11,6 @@
 
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import * as readline from "node:readline";
 import { join } from "node:path";
 import chalk from "chalk";
@@ -33,6 +31,7 @@ import {
 } from "../utils/ui.js";
 import { apiUrl, health, requestReview } from "../utils/api.js";
 import { gitRoot, localChanges, newFiles, pullRequest, pushedChanges } from "../utils/git.js";
+import { readJson } from "../utils/json.js";
 import { resolvePaths } from "../utils/paths.js";
 import { showReview } from "../utils/results.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
@@ -330,6 +329,7 @@ async function handlePushReview(
     if (!shouldPush) {
       console.log();
       console.log("  " + PULSE_RED("✖") + "  " + chalk.bold.white("Push blocked") + PULSE_DIM(" — apply fixes and try again"));
+      if (!process.stdin.isTTY) printInfo("There is no terminal to ask you in. To push without the fixes: git push --no-verify");
       
       // Wait for user to close dashboard if we spawned it
       if (weSpawnedIt) {
@@ -379,21 +379,7 @@ async function readPulseSettings(projectRoot: string): Promise<{
     block_push: true,
   };
 
-  const settingsPath = join(projectRoot, ".pulse", "settings.json");
-  if (!existsSync(settingsPath)) {
-    return defaults;
-  }
-
-  try {
-    const content = await readFile(settingsPath, "utf-8");
-    const parsed = JSON.parse(content);
-    return {
-      auto_review_push: parsed.auto_review_push ?? defaults.auto_review_push,
-      block_push: parsed.block_push ?? defaults.block_push,
-    };
-  } catch {
-    return defaults;
-  }
+  return { ...defaults, ...await readJson(join(projectRoot, ".pulse", "settings.json")) };
 }
 
 /**
@@ -456,6 +442,7 @@ async function autoStartPulse(
  * Open a URL in the default browser (cross-platform).
  */
 async function openBrowser(url: string): Promise<void> {
+  if (process.env.BROWSER === "none") return; // the usual way to say that none should open
   const { platform } = process;
 
   let command: string;
