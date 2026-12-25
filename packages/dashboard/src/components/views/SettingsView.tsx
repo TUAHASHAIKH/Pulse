@@ -294,6 +294,7 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint?: stri
 function NumberRow({
   id, label, hint, min, max, unit, value, onChange,
 }: { id: string; label: string; hint?: string; min: number; max: number; unit?: string; value: number; onChange: (v: number) => void }) {
+  const [typed, setTyped] = useState<string | null>(null); // "1" is no mistake on the way to "120"
   return (
     <Row label={label} hint={hint} htmlFor={id}>
       <input
@@ -302,10 +303,16 @@ function NumberRow({
         type="number"
         min={min}
         max={max}
-        value={value}
+        value={typed ?? value}
         onChange={(e) => {
-          const n = parseInt(e.target.value, 10);
+          setTyped(e.target.value);
+          const n = Number(e.target.value);
+          if (Number.isInteger(n) && n >= min && n <= max) onChange(n);
+        }}
+        onBlur={() => {
+          const n = parseInt(typed ?? "", 10);
           if (!Number.isNaN(n)) onChange(Math.min(max, Math.max(min, n)));
+          setTyped(null);
         }}
       />
       {unit && <span className={styles.unit}>{unit}</span>}
