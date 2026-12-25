@@ -1,0 +1,293 @@
+"""Guard on Kubernetes, with a pretend cluster that answers like kubectl."""
+
+import copy
+import json
+from datetime import datetime, timezone
+
+import pytest
+
+from app.sentinel import __main__ as command
+from app.sentinel import kubernetes_connector as kc
+from app.sentinel.docker_connector import PlatformUnavailable
+from app.sentinel.guard import Guard
+from app.sentinel.kubectl import Kubectl, KubectlError
+from app.sentinel.kubernetes_actions import KubernetesActions
+from app.sentinel.kubernetes_connector import KubernetesConnector, release_id
+from app.sentinel.models import ActionFailed, Release
+from app.sentinel.store import Store
+from tests.test_guard import Inline, saved
+
+T0 = 1_800_000_000.0
+APP = "default/shop"
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def template(image="shop:good", **notes):
+    return {"metadata": {"labels": {"app": "shop"}, "annotations": notes}, "spec": {"containers": [{"name": "app", "image": image}]}}
+
+
+class Cluster:
+    """One Deployment. Pods become ready at once; tests break them afterwards."""
+    context = "test"
+
+    def __init__(self):
+        self.time, self.sets, self.pods, self.log, self.calls, self.notes = T0, [], [], {}, [], {}
+        self.stuck = False
+        self.deploy(template())
+
+    def connect(self): pass
+
+    def deploy(self, new):
+        self.template = new
+        revision = str(max([int(s["metadata"]["annotations"][kc.REVISION]) for s in self.sets], default=0) + 1)
+        same = next((s for s in self.sets if s["spec"]["template"] == new), None)
+        if same:
+            same["metadata"]["annotations"] |= {kc.REUSED: "1", kc.REVISION: revision}
+        else:
+            same = {"kind": "ReplicaSet", "spec": {"template": copy.deepcopy(new)}, "metadata": {
+                "uid": f"rs{len(self.sets)}", "creationTimestamp": iso(self.time), "annotations": {kc.REVISION: revision}, "ownerReferences": [{"uid": "d"}]}}
+            self.sets.append(same)
+        self.pods = [self.pod(f"p{revision}", same["metadata"]["uid"], new)]
+
+    def pod(self, name, owner, new):
+        return {"kind": "Pod", "spec": new["spec"], "metadata": {"name": name, "uid": name, "creationTimestamp": iso(self.time), "ownerReferences": [{"uid": owner}]},
+                "status": {"conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": iso(self.time)}],
+                           "containerStatuses": [{"name": "app", "restartCount": 0, "state": {"running": {"startedAt": iso(self.time)}}}]}}
+
+    def crash(self, code=1, reason="Error", pod=0):
+        """Stops and waits to be started again."""
+        c = self.pods[pod]["status"]["containerStatuses"][0]
+        c["lastState"] = {"terminated": {"finishedAt": iso(self.time), "exitCode": code, "reason": reason}}
+        c["state"] = {"waiting": {"reason": "CrashLoopBackOff"}}
+
+    def start(self, pod=0):
+        c = self.pods[pod]["status"]["containerStatuses"][0]
+        c["restartCount"] += 1
+        c["state"] = {"running": {"startedAt": iso(self.time)}}
+
+    def call(self, *args, timeout=15):
+        self.calls.append(args)
+        deployment = {"metadata": {"uid": "d", "name": "shop", "annotations": self.notes}, "status": {},
+                      "spec": {"template": self.template, "selector": {"matchLabels": {"app": "shop"}}}}
+        if args[:2] == ("get", "deployment"):
+            if args[2] != "shop":
+                raise KubectlError('Error from server (NotFound): deployments.apps "x" not found')
+            return json.dumps(deployment)
+        if args[:2] == ("get", "deployments"):
+            return json.dumps({"items": [deployment]})
+        if args[0] == "get":
+            return json.dumps({"items": self.sets + (self.pods if "pods" in args[1] else [])})
+        if args[0] == "logs":
+            return self.log.get("previous" if "--previous" in args else "now", "")
+        if args[0] == "annotate":
+            key, value = args[4].split("=", 1)
+            self.notes[key] = value
+        if args[:2] == ("rollout", "restart"):
+            new = copy.deepcopy(self.template)
+            new["metadata"]["annotations"]["kubectl.kubernetes.io/restartedAt"] = iso(self.time)
+            self.deploy(new)
+        if args[:2] == ("rollout", "undo"):
+            wanted = args[-1].split("=")[1]
+            self.deploy(next(s for s in self.sets if s["metadata"]["annotations"][kc.REVISION] == wanted)["spec"]["template"])
+        if args[:2] == ("rollout", "status") and self.stuck:
+            raise KubectlError("timed out waiting for the condition")
+        return ""
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    cluster = Cluster()
+    connector = KubernetesConnector(cluster)
+    monkeypatch.setattr(connector, "now", lambda: cluster.time)
+    said = []
+
+    def guard(act=True):
+        return Guard(connector, Store(tmp_path), [APP], say=said.append, actions=KubernetesActions(cluster) if act else None, executor=Inline())
+    return cluster, connector, guard, said, tmp_path / ".pulse" / "incidents"
+
+
+def run(cluster, guard, seconds):
+    for _ in range(int(seconds // 3)):
+        cluster.time += 3
+        guard.check_all()
+
+
+def loop(cluster, guard, times=3):
+    for _ in range(times):
+        cluster.crash()
+        run(cluster, guard, 9)
+        cluster.start()
+        run(cluster, guard, 3)
+
+
+def changes(cluster):
+    return [c for c in cluster.calls if c[0] not in ("get", "logs") and c[1] != "status"]
+
+
+def test_a_healthy_app(world):
+    cluster, connector, *_ = world
+    shot = connector.snapshot(APP)
+    assert (shot.running, shot.health, shot.release.image, shot.release.created_at) == (True, "healthy", "shop:good", T0)
+    assert connector.snapshot("default/other") is None and connector.labelled_apps() == [APP]
+
+
+def test_a_crash_is_counted_once_in_every_stage(world):
+    cluster, connector, *_ = world
+
+    def new():
+        shot = connector.snapshot(APP)
+        return len(connector.exits(shot.instance, cluster.time - 3, cluster.time))
+    assert new() == 0
+    cluster.pods[0]["status"]["containerStatuses"][0]["state"] = {"terminated": {"finishedAt": iso(cluster.time), "exitCode": 1}}
+    counts = [new()]
+    cluster.crash()
+    counts += [new(), new()]
+    cluster.start()
+    counts.append(new())
+    cluster.crash()
+    counts.append(new())
+    assert counts == [1, 0, 0, 0, 1]
+
+
+def test_crash_loop_is_rolled_back_and_recovers(world):
+    cluster, _, guard, said, folder = world
+    g = guard()
+    run(cluster, g, 130)
+    cluster.deploy(template("shop:bad"))
+    cluster.log["previous"] = f"{iso(cluster.time)} TypeError: boom\n{iso(cluster.time)}     at add (/app/cart.js:7:3)\n"
+    loop(cluster, g)
+    assert cluster.template["spec"]["containers"][0]["image"] == "shop:good"
+    run(cluster, g, 130)
+    [i] = saved(folder)
+    assert (i["kind"], i["status"], i["actions"][0]["action"], i["rolled_back_to"]["image"]) == ("crash_loop", "recovered", "roll_back", "shop:good")
+    assert (i["error"]["file"], i["error"]["line"], i["app"]) == ("/app/cart.js", 7, APP)
+    assert [c[0:2] for c in changes(cluster)] == [("annotate", "deployment/shop"), ("rollout", "undo")]
+
+
+def test_a_release_that_goes_live_again_is_new_again(world):
+    """Kubernetes reuses the old ReplicaSet, whose age says nothing."""
+    cluster, connector, *_ = world
+    cluster.time += 5000
+    cluster.deploy(template("shop:bad"))
+    cluster.time += 5000
+    cluster.deploy(template())
+    assert connector.snapshot(APP).release.created_at == cluster.time
+
+
+def test_watching_changes_nothing(world):
+    cluster, _, guard, said, folder = world
+    g = guard(act=False)
+    run(cluster, g, 130)
+    cluster.deploy(template("shop:bad"))
+    loop(cluster, g)
+    assert changes(cluster) == [] and any("Would roll back to shop:good" in s for s in said)
+
+
+def test_unready_is_restarted_then_rolled_back(world):
+    cluster, connector, guard, _, folder = world
+    g = guard()
+    run(cluster, g, 130)
+    cluster.deploy(template("shop:bad"))
+    before = connector.snapshot(APP).release
+
+    def freeze():
+        cluster.time += 20
+        cluster.pods[0]["status"]["conditions"][0] |= {"status": "False", "lastTransitionTime": iso(cluster.time)}
+        run(cluster, g, 15)
+    freeze()
+    after = connector.snapshot(APP).release
+    assert (after.image_id, after.created_at) == (before.image_id, before.created_at)  # restarted: still the same release
+    freeze()
+    [i] = saved(folder)
+    assert [a["action"] for a in i["actions"]] == ["restart", "roll_back"]
+
+
+def test_out_of_memory_waits_for_kubernetes(world):
+    cluster, _, guard, _, folder = world
+    g = guard()
+    run(cluster, g, 130)
+    cluster.crash(137, "OOMKilled")
+    run(cluster, g, 3)
+    [i] = saved(folder)
+    assert (i["kind"], i["decision"]["action"]) == ("out_of_memory", "wait") and changes(cluster) == []
+
+
+def test_killed_by_a_probe_is_not_out_of_memory(world):
+    cluster, connector, *_ = world
+    cluster.crash(137, "Error")
+    [e] = connector.exits(connector.snapshot(APP).instance, T0 - 5, T0)
+    assert not e.out_of_memory
+
+
+def test_an_image_that_does_not_exist(world):
+    cluster, _, guard, _, folder = world
+    g = guard()
+    run(cluster, g, 130)
+    cluster.deploy(template("shop:typo"))
+    status = cluster.pods[0]["status"]
+    status["conditions"][0]["status"] = "False"
+    status["containerStatuses"][0]["state"] = {"waiting": {"reason": "ImagePullBackOff"}}
+    run(cluster, g, 6)
+    [i] = saved(folder)
+    assert i["kind"] == "cannot_start" and "downloaded" in i["title"] and i["actions"][0]["worked"]
+
+
+def test_one_crash_in_each_copy_is_not_a_loop(world):
+    cluster, _, guard, _, folder = world
+    g = guard()
+    owner = cluster.sets[0]["metadata"]["uid"]
+    cluster.pods += [cluster.pod(n, owner, cluster.template) for n in ("b", "c")]
+    run(cluster, g, 6)
+    for n in range(3):
+        cluster.crash(pod=n)
+    run(cluster, g, 9)
+    assert not folder.exists()
+
+
+def test_a_newer_release_is_left_alone(world):
+    cluster, connector, *_ = world
+    old = connector.snapshot(APP)
+    cluster.deploy(template("shop:newer"))
+    for act in (lambda a: a.restart(old.instance), lambda a: a.roll_back(old.instance, old.release)):
+        with pytest.raises(ActionFailed, match="newer release"):
+            act(KubernetesActions(cluster))
+    assert changes(cluster) == []
+
+
+def test_a_forgotten_or_stuck_release(world):
+    cluster, connector, *_ = world
+    good = connector.snapshot(APP).release
+    cluster.deploy(template("shop:bad"))
+    shot = connector.snapshot(APP)
+    with pytest.raises(ActionFailed, match="no longer keeps"):
+        KubernetesActions(cluster).roll_back(shot.instance, Release(image_id="template:gone"))
+    cluster.stuck = True
+    with pytest.raises(ActionFailed, match="did not become ready"):
+        KubernetesActions(cluster).roll_back(shot.instance, good)
+
+
+def test_settings_belong_to_the_release():
+    changed = template()
+    changed["spec"]["containers"][0]["env"] = [{"name": "A", "value": "1"}]
+    assert release_id(changed) != release_id(template())
+    assert release_id(template(**{"kubectl.kubernetes.io/restartedAt": "now"})) == release_id(template())
+
+
+def test_the_cluster_is_fixed_at_the_start(monkeypatch):
+    kubectl, asked = Kubectl(), []
+    kubectl._program = "kubectl"
+    monkeypatch.setattr(kubectl, "_run", lambda args, timeout: asked.append(args) or "minikube\n")
+    kubectl.connect()
+    kubectl.call("get", "pods")
+    assert kubectl.context == "minikube" and asked[-1][0] == "--context=minikube" and len([a for a in asked if a[0] == "config"]) == 1
+
+
+def test_no_cluster_is_said_in_words(monkeypatch, capsys):
+    def refuse(self):
+        raise PlatformUnavailable("no cluster is selected; choose one with --context")
+    monkeypatch.setattr(Kubectl, "connect", refuse)
+    monkeypatch.setattr("sys.argv", ["guard", "shop", "--on", "kubernetes"])
+    assert command.main() == 2 and "no cluster is selected" in capsys.readouterr().out
