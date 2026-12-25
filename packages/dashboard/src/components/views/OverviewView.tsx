@@ -42,6 +42,7 @@ export function OverviewView({
 
   const hookMissing = usePushHook(isConnected) === false;
   const last = reviewHistory[0];
+  const lastFindings = last ? last.critical + last.warning + last.info : 0;
   const isActive = currentReview?.isActive ?? false;
 
   const byAgent = useMemo(() => {
@@ -88,7 +89,7 @@ export function OverviewView({
               `Stopped ${timeAgo(last.completedAt)}`
             ) : last ? (
               <>
-                {last.critical + last.warning + last.info} finding(s) · {timeAgo(last.completedAt)} ·{" "}
+                {lastFindings} finding(s) · {timeAgo(last.completedAt)} ·{" "}
                 <button type="button" className={`${ui.btnQuiet} ${ui.btnSmall}`} style={{ height: 24, padding: "0 6px", color: "var(--accent)" }} onClick={() => onOpenReview(last.reviewId)}>
                   Open
                 </button>
@@ -138,7 +139,9 @@ export function OverviewView({
         <section aria-label="Open findings by agent" className={`${ui.card} ${ui.cardPad}`} style={{ flex: "2 1 300px", minWidth: 0, display: "flex", flexDirection: "column", gap: 14 }}>
           <h2 className={ui.cardTitle}>Open findings by agent</h2>
           {byAgent.length === 0 ? (
-            <p className={ui.muted} style={{ fontSize: 13 }}>No open findings.</p>
+            <p className={ui.muted} style={{ fontSize: 13 }}>
+              {!currentReview && lastFindings > 0 ? "Open the last review to see its findings here." : "No open findings."}
+            </p>
           ) : (
             byAgent.map(([agent, n]) => (
               <div key={agent} className={styles.agentRow}>
