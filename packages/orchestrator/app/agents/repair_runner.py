@@ -14,7 +14,7 @@ from pathlib import Path
 from app.agents import repair_agent
 from app.agents.repair_planner import _evidence_lines
 from app.context.context_builder import _resolve_file
-from app.models.agent_models import Finding, RepairResult, RepairStatus
+from app.models.agent_models import Finding, RepairResult, RepairStatus, TokenUsage
 from app.sandbox.docker_runner import docker_runner
 from app.sandbox.test_plan import TestPlan, plan_tests
 from app.sandbox.test_verdict import TestRun, Verdict, describe, judge, read_run, why_unusable
@@ -254,6 +254,7 @@ async def run_repair(
     last_confidence = 0.0
     ai_error = ""
 
+    spent = TokenUsage()
     docker_available = await docker_runner.is_available()
 
     async def unverified(attempt: int, why: str) -> RepairResult:
@@ -271,6 +272,7 @@ async def run_repair(
             tests_passed=False,
             attempts_taken=attempt,
             status=RepairStatus.UNVERIFIED,
+            token_usage=spent,
             confidence=last_confidence,
             duration_seconds=duration,
         )
@@ -308,6 +310,7 @@ async def run_repair(
             related=related_findings or None,
         )
 
+        spent += fix_result["token_usage"]
         last_patch = fix_result["patch"]
         last_explanation = fix_result["explanation"]
         last_confidence = fix_result["confidence"]
@@ -377,6 +380,7 @@ async def run_repair(
                 tests_passed=True,
                 attempts_taken=attempt,
                 status=RepairStatus.SUCCEEDED,
+                token_usage=spent,
                 confidence=last_confidence,
                 duration_seconds=duration,
             )
@@ -416,6 +420,7 @@ async def run_repair(
         tests_passed=False,
         attempts_taken=attempt,
         status=RepairStatus.FAILED,
+        token_usage=spent,
         confidence=last_confidence,
         duration_seconds=round(duration, 2),
         error=error_msg,

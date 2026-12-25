@@ -355,7 +355,7 @@ def _repair(monkeypatch, tmp_path, passes_on, file="app.py", output=None, exit_c
     async def fake_fix(previous_errors=None, **kwargs):
         log["errors_seen"].append(list(previous_errors or []))
         log["attempts"] += 1
-        return {"patch": "patch", "explanation": "e", "confidence": 0.9, "error": ai_error}
+        return {"patch": "patch", "explanation": "e", "confidence": 0.9, "error": ai_error, "token_usage": TokenUsage(input_tokens=10, output_tokens=1)}
 
     monkeypatch.setattr(repair_runner, "docker_runner", FakeDocker())
     monkeypatch.setattr(repair_runner.repair_agent, "generate_fix", fake_fix)
@@ -372,6 +372,7 @@ def test_repair_retries_with_the_test_output_until_tests_pass(monkeypatch, tmp_p
     assert result.status == RepairStatus.SUCCEEDED and result.attempts_taken == 2
     assert "attempt 1" in log["errors_seen"][1][0]
     assert log["created"] == log["cleaned"] == 3  # one run before the fix, then two attempts
+    assert result.token_usage.total_tokens == 22
     assert "Before the fix: 1 test(s) failed" in result.test_output
 
 

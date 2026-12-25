@@ -65,7 +65,7 @@ def format_as_github_comment(
     if len(body) > COMMENT_LIMIT:  # the patches first: they are in the dashboard too
         body = _compose(results, [r.model_copy(update={"patch": ""}) for r in repairs], shortened=True)
     if len(body) > COMMENT_LIMIT:
-        footer = _format_footer(results)
+        footer = _format_footer(results, repair_results)
         body = body[: COMMENT_LIMIT - len(footer) - 200]
         body = f"{body[:body.rfind(FINDING_END)]}{FINDING_END}\n*The rest did not fit in one comment. It is in the Pulse dashboard.*\n{footer}"
     return body
@@ -100,7 +100,7 @@ def _compose(results: list[AgentResult], repair_results: list[RepairResult], sho
     elif total_findings == 0 and len(failed) < len(results):
         sections.append("The other agents found no issues.\n")
     if total_findings == 0:
-        sections.append(_format_footer(results))
+        sections.append(_format_footer(results, repair_results))
         return "\n".join(sections)
 
     # Summary bar
@@ -138,7 +138,7 @@ def _compose(results: list[AgentResult], repair_results: list[RepairResult], sho
         sections.append("\n*The patches did not fit in one comment. They are in the Pulse dashboard.*")
 
     # Footer
-    sections.append(_format_footer(results))
+    sections.append(_format_footer(results, repair_results))
 
     return "\n".join(sections)
 
@@ -178,9 +178,9 @@ def _format_finding(finding: Finding) -> str:
     return "\n".join(lines)
 
 
-def _format_footer(results: list[AgentResult]) -> str:
+def _format_footer(results: list[AgentResult], repair_results: list[RepairResult]) -> str:
     """Format the footer with metadata."""
-    total_tokens = sum(r.token_usage.total_tokens for r in results)
+    total_tokens = sum(r.token_usage.total_tokens for r in [*results, *repair_results])
     total_duration = sum(r.duration_seconds for r in results)
     agent_names = ", ".join(
         r.agent_name.replace("_", " ").title() + " Agent" for r in results if not r.error

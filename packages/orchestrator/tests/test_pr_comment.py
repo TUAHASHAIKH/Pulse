@@ -4,7 +4,7 @@ import asyncio
 
 from app.agents import fix_applicator
 from app.agents.formatter import format_as_github_comment
-from app.models.agent_models import AgentResult, Finding, RepairResult, RepairStatus
+from app.models.agent_models import AgentResult, Finding, RepairResult, RepairStatus, TokenUsage
 
 
 def finding(**changes):
@@ -110,3 +110,9 @@ def test_a_posted_fix_does_not_repeat_the_secret(monkeypatch):
     assert key not in posted[0] and "can't be applied" in posted[0]
     asyncio.run(fix_applicator.post_as_pr_comment("--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n", "e", "t", "o/r", 1))
     assert "git apply fix.patch" in posted[1]
+
+
+def test_the_tokens_of_the_repairs_are_counted_too():
+    reviewed = AgentResult(agent_name="security", findings=[finding()], token_usage=TokenUsage(input_tokens=1000))
+    body = format_as_github_comment([reviewed], [repair(RepairStatus.SUCCEEDED, token_usage=TokenUsage(output_tokens=234))])
+    assert "1,234 tokens" in body
