@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -11,7 +12,7 @@ from app.main import report_false_positive
 from app.models.agent_models import (
     AgentResult, Finding, RepairResult, RepairStatus, ReviewRequest, ReviewSource, Severity,
 )
-from app.validation.secret_scrub import MARK, scrub
+from app.validation.secret_scrub import MARK, scrub, scrub_log
 from app.validation.suppression import apply_suppressions
 
 PASSWORD = "letmein99"  # too short and plain for the scanner
@@ -86,3 +87,21 @@ def test_false_positive_is_remembered_without_the_password(pulse_dir, reloaded):
     assert PASSWORD not in stored and json.loads(stored)[0]["fingerprint"]
     _, suppressed = apply_suppressions([AgentResult(agent_name="security", findings=[_finding()])], None)
     assert suppressed == 1
+
+
+def test_long_log_lines_are_cleaned_quickly():
+    """One long line without spaces used to take minutes, and Guard waited for it."""
+    start = time.perf_counter()
+    for text in ("a" * 50_000, "token" * 10_000, "a." * 25_000 + "=1", "x-" * 25_000 + "@"):
+        scrub_log(text)
+    assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize("text, clean", [
+    ("db.password=hunter2x", "db.password=<REDACTED_SECRET>"),
+    ('{"my-api-key": "abcd1234"}', '{"my-api-key": "<REDACTED_SECRET>"}'),
+    ("mail to ali.khan+x@mail.example.com now", "mail to <EMAIL> now"),
+    ("tokens used: 5123", "tokens used: 5123"),
+])
+def test_log_values_are_still_found(text, clean):
+    assert scrub_log(text) == clean

@@ -31,9 +31,11 @@ PROVIDER_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
     ("private-key", "private key", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----")),
 ]
 
+# (?=...) looks for the word once per name; trying every split of a long name is very slow
 GENERIC_ASSIGNMENT = re.compile(
     r"""(?ix)
-    \b([A-Za-z0-9_]*(?:secret|passwd|password|api_?key|apikey|token|private_?key|access_?key|client_?secret)[A-Za-z0-9_]*)
+    \b(?=[A-Za-z0-9_]*(?:secret|passwd|password|api_?key|apikey|token|private_?key|access_?key|client_?secret))
+    ([A-Za-z0-9_]+)
     ["']?\s*[:=]\s*
     ["']([^"'\s]{12,})["']
     """
@@ -43,7 +45,8 @@ GENERIC_ASSIGNMENT = re.compile(
 ENV_ASSIGNMENT = re.compile(
     r"""(?mx)
     ^[+\s]*(?:export\s+)?
-    ([A-Z0-9_]*(?:SECRET|PASSWD|PASSWORD|API_?KEY|APIKEY|TOKEN|PRIVATE_?KEY|ACCESS_?KEY)[A-Z0-9_]*)
+    (?=[A-Z0-9_]*(?:SECRET|PASSWD|PASSWORD|API_?KEY|APIKEY|TOKEN|PRIVATE_?KEY|ACCESS_?KEY))
+    ([A-Z0-9_]+)
     \s*=\s*
     ([^\s"'#]{12,})\s*$
     """

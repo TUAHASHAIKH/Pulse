@@ -18,7 +18,12 @@ from app.static_analysis.secrets_scanner import redact_secrets
 MARK = "<REDACTED_SECRET>"
 MARKED = re.compile(r"<REDACTED_SECRET(?:_\d+)?>")
 
-_NAME = r"[\w.\-]*(?:secret|passw|passphrase|pwd|token|api_?-?key|private_?-?key|access_?-?key|credential)[\w.\-]*"
+# Starts only where a name starts, and looks for the word once. Trying every
+# position of a long name took minutes for one long line of a log.
+_NAME = (
+    r"(?<![\w.\-])(?=[\w.\-]*(?:secret|passw|passphrase|pwd|token|api_?-?key|private_?-?key|access_?-?key|credential))"
+    r"[\w.\-]+"
+)
 _QUOTED_VALUE = re.compile(rf"(?i){_NAME}[\"']?\s*[:=]\s*[\"'`]([^\"'`\n]{{6,}})[\"'`]")
 _ENV_VALUE = re.compile(r"(?m)^[+\-\s]*(?:export\s+)?[A-Z0-9_]*(?:SECRET|PASSW|PWD|TOKEN|KEY)[A-Z0-9_]*\s*=\s*([^\s\"'#(]{6,})\s*$")
 _URL_PASSWORD = re.compile(r"(://[^\s:/@\"']*:)([^\s@/\"']+)(@)")
@@ -76,7 +81,7 @@ def scrub(text: str, known: Iterable[str] = ()) -> str:
 
 _LOG_VALUE = re.compile(rf"(?i)({_NAME}[\"']?\s*[:=]\s*[\"']?)([^\s\"',;&}}]{{4,}})")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w.+/=~-]{8,}")
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def scrub_log(text: str) -> str:
