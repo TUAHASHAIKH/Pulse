@@ -117,7 +117,13 @@ async function prePushPath(): Promise<string | null> {
 
 // ─── Install ───
 
-async function installHook(hookPath: string): Promise<void> {
+/** For `pulse init`: whether the hook of Pulse is there now. */
+export async function installHere(): Promise<boolean> {
+  const hookPath = await prePushPath();
+  return hookPath !== null && installHook(hookPath);
+}
+
+async function installHook(hookPath: string): Promise<boolean> {
   printBanner();
 
   await switchOn();
@@ -125,7 +131,7 @@ async function installHook(hookPath: string): Promise<void> {
   if (existing === HOOK_CONTENT) {
     printSuccess("Pre-push hook is already installed.");
     console.log();
-    return;
+    return true;
   }
 
   if (existing && !existing.includes(HOOK_MARKER)) {
@@ -138,7 +144,7 @@ async function installHook(hookPath: string): Promise<void> {
     console.log();
     console.log(`    ${chalk.bold("pulse review --push || exit $?")}`);
     console.log();
-    return;
+    return false;
   }
 
   // Create hooks directory if it doesn't exist
@@ -167,6 +173,7 @@ async function installHook(hookPath: string): Promise<void> {
   console.log(`  ${PULSE_DIM("Disable:")}  ${chalk.bold("pulse hooks uninstall")}`);
   console.log(`  ${PULSE_DIM("Toggle:")}   ${chalk.bold("auto_review_push")} in .pulse/settings.json`);
   console.log();
+  return true;
 }
 
 // ─── Uninstall ───

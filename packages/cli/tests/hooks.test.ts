@@ -70,6 +70,17 @@ test("installing turns the review on, and status says so when it is off", async 
   assert.match((await pulse(["hooks", "status"], folder)).out, /switched off/);
 });
 
+test("pulse init knows whether the hook is there", async () => {
+  const code = `import { installHere } from ${JSON.stringify(new URL("../src/commands/hooks.ts", import.meta.url).href)}; console.log("installed:", await installHere());`;
+  const install = (folder: string) => {
+    const args = ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", code];
+    return spawnSync(process.execPath, args, { cwd: folder, encoding: "utf-8" }).stdout.trim().split("\n").at(-1);
+  };
+  const other = repository();
+  write(other, { ".git/hooks/pre-push": "#!/bin/sh\necho mine\n" });
+  assert.deepEqual([newFolder(), other, repository()].map(install), ["installed: false", "installed: false", "installed: true"]);
+});
+
 test("an older hook of Pulse is replaced, somebody else's never", async () => {
   const folder = repository();
   write(folder, { ".git/hooks/pre-push": "#!/bin/sh\n# pulse-auto-review\nexit 1\n" });

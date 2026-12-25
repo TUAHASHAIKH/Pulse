@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { input, select, confirm, password } from "@inquirer/prompts";
 import { gitSays } from "../utils/git.js";
+import { installHere } from "./hooks.js";
 import { readJson } from "../utils/json.js";
 import {
   printBanner,
@@ -112,19 +113,15 @@ export async function initCommand(options: { force?: boolean }): Promise<void> {
   await ensureGitignore(projectRoot);
 
   // 7. Install pre-push hook (if requested)
-  if (wantsPushReview) {
-    try {
-      const { hooksCommand } = await import("./hooks.js");
-      await hooksCommand("install");
-    } catch {
-      printWarning("Could not auto-install hook. Run `pulse hooks install` manually.");
-    }
+  const hookInstalled = wantsPushReview && await installHere().catch(() => false);
+  if (wantsPushReview && !hookInstalled) {
+    printWarning("Pushes are not reviewed yet: this folder has no git repository, or a hook of its own. Run `pulse hooks install` when that is solved.");
   }
 
   // 8. Print styled success output
   printInitSuccess({
     wantsGitHub: Boolean(config.github_token),
-    wantsPushReview,
+    wantsPushReview: hookInstalled,
     webhookSecret: String(config.github_webhook_secret),
   });
 }
