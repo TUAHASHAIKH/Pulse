@@ -59,6 +59,34 @@ def test_history_redacts_secrets_in_stored_diff(pulse_dir):
     assert key not in stored
 
 
+def _save(review_id):
+    assert history_store.save_review(review_id, status="completed", request=ReviewRequest(diff="", source=ReviewSource.CLI), started_at=0.0)
+
+
+@pytest.mark.parametrize("content", ["[]", "null", "not json", "{}", '{"review_id": "x", "results": null}', '{"review_id": "x", "results": [null]}', '{"review_id": "x", "completed_at": "now"}'])
+def test_one_odd_file_does_not_hide_all_reviews(pulse_dir, content):
+    _save("good")
+    (pulse_dir / "history" / "odd.json").write_text(content)
+    assert [r["review_id"] for r in history_store.list_reviews() if r["review_id"] != "x"] == ["good"]
+    assert history_store.load_review("odd") is None or content.startswith("{")
+
+
+def test_a_saved_review_is_read_only_once_for_the_list(pulse_dir, monkeypatch):
+    """With 200 saved reviews, every look at the list read 33 MB."""
+    _save("a")
+    _save("b")
+    read = []
+    real = history_store.summarize
+    monkeypatch.setattr(history_store, "summarize", lambda record: read.append(record["review_id"]) or real(record))
+    for _ in range(3):
+        assert {r["review_id"] for r in history_store.list_reviews()} == {"a", "b"}
+    assert sorted(read) == ["a", "b"]
+    history_store.update_repair("a", _repair(0))
+    assert {r["review_id"]: r["repairs_total"] for r in history_store.list_reviews()} == {"a": 1, "b": 0}
+    (pulse_dir / "history" / "b.json").unlink()
+    assert [r["review_id"] for r in history_store.list_reviews()] == ["a"]
+
+
 def test_history_rejects_path_like_ids(pulse_dir):
     req = ReviewRequest(diff="", source=ReviewSource.CLI)
     assert not history_store.save_review("../evil", status="completed", request=req, started_at=0.0)

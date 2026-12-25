@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from app.utils.files import write_atomic
+from app.utils.files import load_json, write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.history")
@@ -110,12 +110,7 @@ def save_review(
 
 def load_review(review_id: str) -> Optional[dict]:
     path = _path(review_id)
-    if not path or not path.is_file():
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
+    return load_json(path) if path else None
 
 
 def replace_repairs(review_id: str, repairs: Iterable[Any]) -> bool:
@@ -166,16 +161,32 @@ def summarize(record: dict) -> dict:
     }
 
 
+# What list_reviews has read already: {file: (when it was written, summary)}. The files can be large.
+_summaries: dict[Path, tuple[int, Optional[dict]]] = {}
+
+
+def _summary(path: Path) -> tuple[int, Optional[dict]]:
+    written = path.stat().st_mtime_ns
+    known = _summaries.get(path)
+    if known and known[0] == written:
+        return known
+    record = load_json(path)
+    try:
+        return written, summarize(record) if record and record.get("review_id") else None
+    except (TypeError, AttributeError):  # an odd file: it must not hide the others
+        return written, None
+
+
 def list_reviews(limit: int = 50) -> list[dict]:
     """Newest first."""
+    global _summaries
     root = _history_dir()
-    if not root or not root.is_dir():
-        return []
-    out = []
-    for path in root.glob("*.json"):
+    found = {}
+    for path in root.glob("*.json") if root and root.is_dir() else ():
         try:
-            out.append(summarize(json.loads(path.read_text(encoding="utf-8"))))
-        except (OSError, json.JSONDecodeError):
+            found[path] = _summary(path)
+        except OSError:  # removed or in use
             continue
-    out.sort(key=lambda s: s["completed_at"], reverse=True)
-    return out[: max(1, limit)]
+    _summaries = found
+    reviews = [summary for _, summary in found.values() if summary]
+    return sorted(reviews, key=lambda s: s["completed_at"], reverse=True)[: max(1, limit)]

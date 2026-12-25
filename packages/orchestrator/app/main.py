@@ -294,13 +294,13 @@ async def commit_fix_to_branch(request: FixApplicationRequest):
 
 
 @app.get("/api/reviews", tags=["History"])
-async def list_reviews(limit: int = 50):
+def list_reviews(limit: int = 50):  # not async: reading many files must not hold up the server
     """Saved reviews from .pulse/history, newest first (counts only)."""
     return {"reviews": history_store.list_reviews(limit), "active": active_reviews()}
 
 
 @app.get("/api/reviews/{review_id}", tags=["History"])
-async def get_saved_review(review_id: str):
+def get_saved_review(review_id: str):
     """One saved review with its findings and repairs (diff left out)."""
     record = history_store.load_review(review_id)
     if record is None:
