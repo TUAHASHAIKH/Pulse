@@ -112,6 +112,15 @@ def test_get_review_reloads_from_history_after_restart(pulse_dir):
     assert review["results"][0].findings[0].title == "A"
 
 
+def test_a_server_that_runs_for_weeks_does_not_keep_every_review_in_memory(pulse_dir):
+    limit = review_runner.KEEP_IN_MEMORY
+    for n in range(limit + 5):
+        _save(f"r{n}")
+        assert review_runner.get_review(f"r{n}")
+    assert len(review_runner._review_store) == limit and f"r{limit + 4}" in review_runner._review_store
+    assert review_runner.get_review("r0")  # read again from the disk
+
+
 def test_find_uses_global_finding_index(pulse_dir):
     review = {"results": _results()}
     assert on_demand_repair._find(review, 0).title == "A"

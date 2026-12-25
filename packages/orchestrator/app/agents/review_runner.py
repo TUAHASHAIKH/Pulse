@@ -38,13 +38,21 @@ from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.review")
 
-# Completed reviews, keyed by review_id. Used by the fix and repair
-# endpoints. Also saved to .pulse/history/ (history_store) so they survive
-# a restart; get_review() reloads them from there.
+# The latest completed reviews, keyed by review_id. Used by the fix and repair
+# endpoints. All are saved to .pulse/history/ (history_store) too, so they
+# survive a restart; get_review() reloads them from there.
 _review_store: dict[str, dict] = {}
+KEEP_IN_MEMORY = 50  # each holds a complete diff
 
 # Reviews currently running, so they can be cancelled.
 _active: dict[str, asyncio.Task] = {}
+
+
+def _remember(review_id: str, review: dict) -> None:
+    _review_store.pop(review_id, None)  # to the end: the first ones are forgotten first
+    _review_store[review_id] = review
+    while len(_review_store) > KEEP_IN_MEMORY:
+        del _review_store[next(iter(_review_store))]
 
 
 def get_review(review_id: str) -> dict | None:
@@ -73,7 +81,7 @@ def get_review(review_id: str) -> dict | None:
     except Exception as e:
         logger.warning(f"Saved review {review_id} could not be loaded: {e}")
         return None
-    _review_store[review_id] = review
+    _remember(review_id, review)
     return review
 
 
@@ -346,7 +354,7 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
             "started_at": started_at,
         }
         saved_message = message
-    _review_store[review_id] = review
+    _remember(review_id, review)
     # in a thread: removing secrets from a large diff takes seconds
     await asyncio.to_thread(
         history_store.save_review,
