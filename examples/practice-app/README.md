@@ -43,4 +43,24 @@ Guard can also report a crash as an issue, and GitHub then writes and tests the 
 
 For your own app, copy `pulse-heal.yml` to `.github/workflows/`, and build its image with the label `org.opencontainers.image.revision` set to the commit.
 
+## On Kubernetes
+
+Guard can also watch an app on Kubernetes. To try it on your own computer, install [Minikube](https://minikube.sigs.k8s.io) and start it with Docker running:
+
+```
+minikube start --driver=docker --memory=2200 --cpus=2
+python practice.py release good --on kubernetes
+pulse guard practice-app --on kubernetes --context minikube --act
+python practice.py release crash-loop --on kubernetes
+python practice.py traffic --on kubernetes
+python practice.py remove --on kubernetes
+minikube stop
+```
+
+- An app is a Deployment. StatefulSets and DaemonSets are not supported.
+- Guard uses `kubectl` with your own access, always on the cluster it started with, and only ever runs `rollout restart` and `rollout undo` (plus a note on the Deployment that it did).
+- A rollback also brings back the settings in the Deployment, but not a changed ConfigMap, Secret or database. If a tool such as Argo CD manages the Deployment, that tool may undo the rollback.
+- Memory use is not measured there. A leak is noticed when Kubernetes stops the app for using too much.
+- For `pulse heal`, put the commit in the annotation `org.opencontainers.image.revision` of the pod template.
+
 The app listens on http://127.0.0.1:4100, on this computer only. `faults/` holds the one file that each broken release changes.
