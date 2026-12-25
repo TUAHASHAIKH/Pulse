@@ -15,6 +15,9 @@ import re
 from app.models.agent_models import AgentResult, Finding, Severity, RepairResult
 
 
+COMMENT_LIMIT = 65_000  # GitHub refuses comments over 65,536 characters
+FINDING_END = "\n---\n"
+
 # Severity → emoji mapping
 SEVERITY_ICONS = {
     Severity.CRITICAL: "🔴",
@@ -54,6 +57,18 @@ def format_as_github_comment(
     findings by severity and includes suggested fixes.
     Optionally includes repair patches if available.
     """
+    repairs = repair_results or []
+    body = _compose(results, repairs)
+    if len(body) > COMMENT_LIMIT:  # the patches first: they are in the dashboard too
+        body = _compose(results, [r.model_copy(update={"patch": ""}) for r in repairs], shortened=True)
+    if len(body) > COMMENT_LIMIT:
+        footer = _format_footer(results)
+        body = body[: COMMENT_LIMIT - len(footer) - 200]
+        body = f"{body[:body.rfind(FINDING_END)]}{FINDING_END}\n*The rest did not fit in one comment. It is in the Pulse dashboard.*\n{footer}"
+    return body
+
+
+def _compose(results: list[AgentResult], repair_results: list[RepairResult], shortened: bool = False) -> str:
     sections = []
 
     # Header
@@ -115,6 +130,9 @@ def format_as_github_comment(
     # Repair results (if any)
     if repair_results:
         sections.append(_format_repair_section(repair_results))
+
+    if shortened:
+        sections.append("\n*The patches did not fit in one comment. They are in the Pulse dashboard.*")
 
     # Footer
     sections.append(_format_footer(results))

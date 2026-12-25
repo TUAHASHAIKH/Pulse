@@ -63,3 +63,19 @@ def test_words_from_the_code_are_shown_and_notify_nobody():
     ])])
     assert "@property" not in body and "@app" not in body
     assert "&lt;input>" in body and "`<b> @here`" in body
+
+
+def test_a_long_review_still_fits_in_one_comment():
+    """GitHub refuses a comment over 65,536 characters, so the whole review stayed invisible."""
+    many = [finding(title=f"Bug number {n}", severity="critical" if n == 79 else "warning", explanation="why " * 200) for n in range(80)]
+    fixes = [repair(RepairStatus.SUCCEEDED, finding_index=n, patch="+line\n" * 500) for n in range(20)]
+    body = format_as_github_comment([AgentResult(agent_name="security", findings=many)], fixes)
+    assert len(body) < 65_536
+    assert "80 issue(s) found" in body and "Bug number 79" in body  # the critical one comes first
+    assert "Pulse dashboard" in body and "Reviewed by Pulse" in body
+
+
+def test_patches_are_left_out_before_any_finding_is():
+    fixes = [repair(RepairStatus.SUCCEEDED, finding_index=n, patch="+line\n" * 1500) for n in range(10)]
+    body = format_as_github_comment([AgentResult(agent_name="security", findings=[finding(title="Only bug")])], fixes)
+    assert len(body) < 65_536 and "Only bug" in body and "+line" not in body and "Pulse dashboard" in body
