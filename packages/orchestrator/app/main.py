@@ -21,8 +21,8 @@ Architecture:
   └──────────────────────────────────────────┘
 """
 
+import asyncio
 import time
-import subprocess
 from pathlib import Path
 from contextlib import asynccontextmanager
 
@@ -45,6 +45,7 @@ from app.agents.review_runner import run_review, get_review, cancel_review, acti
 from app.agents import full_audit
 from app.agents import on_demand_repair
 from app.agents import batch_apply
+from app.context.local_changes import local_changes
 from app.integrations import llm_cache
 from app import history_store
 from app.heal import incident_log
@@ -119,81 +120,6 @@ app.include_router(webhook_router)
 
 # ─── Review API (trigger-agnostic) ───
 
-def _filter_noise_from_diff(diff: str) -> str:
-    """
-    Remove diff hunks for non-code / noise files (such as .gitignore, lockfiles, .pulse/ config)
-    so agents only review meaningful source code changes.
-    """
-    if not diff or not diff.strip():
-        return ""
-
-    noise_patterns = (
-        ".gitignore",
-        ".antigravityignore",
-        ".gitattributes",
-        "package-lock.json",
-        "yarn.lock",
-        "pnpm-lock.yaml",
-        "poetry.lock",
-        "Cargo.lock",
-        ".pulse/",
-    )
-
-    sections = []
-    current_section = []
-    ignore_current = False
-
-    for line in diff.split("\n"):
-        if line.startswith("diff --git "):
-            if current_section and not ignore_current:
-                sections.append("\n".join(current_section))
-            current_section = [line]
-            ignore_current = any(p in line for p in noise_patterns)
-        else:
-            current_section.append(line)
-
-    if current_section and not ignore_current:
-        sections.append("\n".join(current_section))
-
-    return "\n\n".join(sections).strip()
-
-
-def _get_local_git_diff() -> str:
-    """
-    Get the git diff of the user's project directory.
-    First tries staged changes (`git diff --cached`),
-    then falls back to all unstaged changes (`git diff HEAD`).
-    Filters out config/lockfile noise (.gitignore, package-lock.json, etc.).
-    """
-    project_root = get_project_root() or str(Path.cwd())
-    try:
-        res = subprocess.run(
-            ["git", "diff", "--cached"],
-            cwd=project_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-        )
-        diff = _filter_noise_from_diff(res.stdout)
-        if not diff or not diff.strip():
-            res_head = subprocess.run(
-                ["git", "diff", "HEAD"],
-                cwd=project_root,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=10,
-            )
-            diff = _filter_noise_from_diff(res_head.stdout)
-        return diff or ""
-    except Exception as e:
-        logger.warning(f"Could not read git diff from {project_root}: {e}")
-        return ""
-
-
 @app.post("/api/review", response_model=ReviewAPIResponse, tags=["Review"])
 async def api_review(request: ReviewAPIRequest):
     """
@@ -229,11 +155,14 @@ async def api_review(request: ReviewAPIRequest):
         )
     else:
         # No diff or PR provided -> Automatically grab the local git diff!
-        local_diff = _get_local_git_diff()
-        if not local_diff or not local_diff.strip():
+        try:
+            local_diff = await asyncio.to_thread(local_changes, project_root or str(Path.cwd()))
+        except ValueError as e:
+            return ReviewAPIResponse(status="error", message=str(e))
+        if not local_diff:
             return ReviewAPIResponse(
                 status="error",
-                message="No changes detected in local git repository (git diff is empty). Make some edits or stage changes with `git add` first.",
+                message="Nothing has changed since the last commit. New files count only after `git add`.",
             )
         review_request = ReviewRequest(
             diff=local_diff,
