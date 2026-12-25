@@ -1,7 +1,7 @@
 /** Runs the real `pulse` command in a folder of its own, against a stand-in orchestrator. No AI, no Docker. */
 
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -24,8 +24,18 @@ export function write(folder: string, files: Record<string, string>): void {
   }
 }
 
+// Everything a test file makes is in here, and gone when it is done
+const HOME = realpathSync.native(mkdtempSync(join(tmpdir(), "pulse-cli-")));
+process.on("exit", () => {
+  try {
+    rmSync(HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    // Windows keeps a folder that a program still uses
+  }
+});
+
 export function newFolder(): string {
-  return realpathSync.native(mkdtempSync(join(tmpdir(), "pulse-cli-")));
+  return mkdtempSync(join(HOME, "project-"));
 }
 
 /** A git repository with one commit. */
