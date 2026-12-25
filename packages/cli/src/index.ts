@@ -110,9 +110,12 @@ program
 
 program
   .command("guard")
-  .description("Watch live apps in Docker and report problems")
-  .argument("[apps...]", "Container names (default: containers labelled pulse.guard=true)")
+  .description("Watch live apps in Docker or Kubernetes and report problems")
+  .argument("[apps...]", "Names of containers or Deployments (default: those labelled pulse.guard=true)")
   .option("--act", "Really restart or roll back these apps (default: only report)")
+  .option("--on <platform>", "Where the apps run: docker or kubernetes", "docker")
+  .option("--context <name>", "Kubernetes: the cluster (default: the one kubectl uses now)")
+  .option("--namespace <name>", "Kubernetes: the namespace (default: default)")
   .option("--github <owner/name>", "Also open an issue in this private repository")
   .option("--interval <seconds>", "Seconds between checks", "3")
   .action(async (apps: string[], opts) => {
