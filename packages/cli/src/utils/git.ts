@@ -54,6 +54,12 @@ export async function localChanges(root: string): Promise<{ diff: string; staged
   return { diff: (await exists(root, "HEAD")) ? await diff(root, "HEAD") : "", staged: false };
 }
 
+/** Files that git doesn't know yet: no diff shows them. */
+export async function newFiles(root: string): Promise<string[]> {
+  const names = await git(root, "ls-files", "--others", "--exclude-standard", "-z");
+  return names.split("\0").filter((name) => name && !name.startsWith(".pulse/"));
+}
+
 /** Everything since the branch left `base`. */
 export async function changesSince(root: string, base: string): Promise<string> {
   if (base.startsWith("-")) throw new Error(`"${base}" is not the name of a branch`);

@@ -43,6 +43,20 @@ describe("which code is reviewed", { concurrency: 4 }, () => {
     assert.ok((await sentFrom(folder)).diff!.length > 6_000_000);
   });
 
+  test("new files that git does not know yet are mentioned", async () => {
+    const folder = repository();
+    write(folder, { "new.py": "a = 1\n", ".pulse/x.json": "{}" });
+    const only = await sentFrom(folder);
+    assert.equal(only.code, 1);
+    assert.match(only.out, /new\.py[^]*git add/);
+    write(folder, { "app.py": "a = 2\n" });
+    const more = await sentFrom(folder);
+    assert.match(more.out, /1 new file[^]*new\.py/);
+    assert.doesNotMatch(more.out, /x\.json/);
+    git(folder, "add", "app.py");
+    assert.match((await sentFrom(folder)).out, /staged/);
+  });
+
   test("outside a repository the reason is given", async () => {
     for (const args of [[], ["--ci"]]) assert.match((await sentFrom(newFolder(), ...args)).out, /not a git repository/i);
   });

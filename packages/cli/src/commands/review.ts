@@ -33,7 +33,7 @@ import {
   PULSE_RED,
 } from "../utils/ui.js";
 import { postJson, type Review } from "../utils/api.js";
-import { gitRoot, localChanges } from "../utils/git.js";
+import { gitRoot, localChanges, newFiles } from "../utils/git.js";
 import { showReview } from "../utils/results.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import {
@@ -152,18 +152,20 @@ export async function reviewCommand(options: {
 
     try {
       const root = await gitRoot();
-      const { diff } = await localChanges(root);
+      const { diff, staged } = await localChanges(root);
+      const added = staged ? [] : await newFiles(root); // with staged files, the rest was left out on purpose
 
       if (!diff.trim()) {
         diffSpinner.fail("No changes detected (git diff is empty)");
-        printInfo("Stage changes with `git add` or make modifications first.");
+        printInfo(added.length ? notIncluded(added) : "Stage changes with `git add` or make modifications first.");
         printInfo("Tip: Use `pulse review --all` to scan the entire repository.");
         process.exit(1);
       }
 
       body = { diff, project_root: root };
       const lineCount = diff.split("\n").length;
-      diffSpinner.succeed(`Got diff (${lineCount} lines)`);
+      diffSpinner.succeed(`Got diff (${lineCount} lines${staged ? ", staged changes only" : ""})`);
+      if (added.length) printInfo(notIncluded(added));
     } catch (err) {
       diffSpinner.fail(`Could not get the changes from git: ${(err as Error).message}`);
       process.exit(1);
@@ -197,6 +199,11 @@ export async function reviewCommand(options: {
   }
 }
 
+
+function notIncluded(files: string[]): string {
+  const names = files.slice(0, 3).join(", ") + (files.length > 3 ? ", ..." : "");
+  return `${files.length} new file${files.length === 1 ? " is" : "s are"} not included: ${names}. Run \`git add\` to review ${files.length === 1 ? "it" : "them"} too.`;
+}
 
 
 // ─── Pre-Push Review Mode ───
