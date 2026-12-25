@@ -31,7 +31,7 @@ from app.config import get_project_root
 from app.graph.builder import review_graph
 from app.agents.formatter import format_as_github_comment
 from app.agents import fix_applicator
-from app.integrations.github_client import github_client
+from app.integrations.github_client import github_client, in_plain_words
 from app.integrations.pr_snapshot import pr_snapshot
 from app.ws.socket_server import current_review, emit_event
 from app.utils.logger import setup_logger
@@ -192,7 +192,8 @@ async def _reviewed_code(request: ReviewRequest) -> AsyncIterator[dict]:
             found = {"code_root": code, "head_sha": sha}
         except Exception as e:
             logger.warning(f"Could not download the code of {request.repo}#{request.pr_number}: {e}")
-            found = {"repair_blocked": f"The pull request's code could not be downloaded, so no fix was written: {e}"}
+            why = in_plain_words(e, f"PR #{request.pr_number} of {request.repo}")
+            found = {"repair_blocked": f"The pull request's code could not be downloaded, so no fix was written: {why}"}
         yield found
 
 
@@ -243,7 +244,7 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
             return ReviewAPIResponse(
                 status="error",
                 review_id=review_id,
-                message=f"Failed to fetch diff: {str(e)}",
+                message=f"Failed to fetch diff: {in_plain_words(e, f'PR #{request.pr_number} of {request.repo}')}",
             )
 
     if not diff:
@@ -320,7 +321,7 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
             )
         except Exception as e:
             logger.error(f"Failed to post PR comment: {e}")
-            comment_problem = str(e)
+            comment_problem = in_plain_words(e, f"PR #{request.pr_number} of {request.repo}")
 
     # ── Step 4: Build the summary message ──
     total_findings = sum(len(r.findings) for r in results)

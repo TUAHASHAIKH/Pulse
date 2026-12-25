@@ -27,6 +27,29 @@ logger = setup_logger("pulse.github")
 GITHUB_API = "https://api.github.com"
 
 
+def in_plain_words(error: Exception, what: str) -> str:
+    """Why GitHub refused, and what to do. The error itself only names a web address and a manual."""
+    if isinstance(error, httpx.HTTPStatusError):
+        code, headers = error.response.status_code, error.response.headers
+        try:
+            said = f": {error.response.json()['message']}"
+        except (ValueError, KeyError, TypeError, httpx.StreamError):
+            said = ""
+        if code == 401:
+            return "GitHub refused the token. It may be wrong or expired: run `pulse init` to set another one."
+        if code == 429 or (code == 403 and ("retry-after" in headers or headers.get("x-ratelimit-remaining") == "0")):
+            more = "Try again later." if settings.github_token else "With a GitHub token it is much higher: run `pulse init`."
+            return f"GitHub's limit of requests per hour is reached. {more}"
+        if code in (403, 404) and not settings.github_token:
+            return f"{what} was not found, or it needs a GitHub token (every private repository does): run `pulse init`."
+        if code == 404:
+            return f"{what} was not found, or the GitHub token has no access to it."
+        return f"GitHub answered {code}{said}"
+    if isinstance(error, httpx.HTTPError):
+        return f"GitHub can't be reached ({type(error).__name__})"
+    return str(error)
+
+
 class GitHubClient:
     """
     Async GitHub API client.
@@ -84,8 +107,6 @@ class GitHubClient:
             headers={"Accept": "application/vnd.github.v3.diff"},
         )
 
-        if response.status_code == 404:
-            raise ValueError(f"PR #{pr_number} not found in {repo}")
         response.raise_for_status()
 
         diff_text = response.text

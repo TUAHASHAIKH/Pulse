@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 from app.agents.formatter import code_block, plain
 from app.models.agent_models import FixApplicationResponse
-from app.integrations.github_client import github_client
+from app.integrations.github_client import github_client, in_plain_words
 from app.utils.logger import setup_logger
 from app.validation import patches
 from app.validation.secret_scrub import is_scrubbed, scrub
@@ -174,7 +174,7 @@ async def post_as_pr_comment(
         return FixApplicationResponse(
             success=False,
             method="pr_comment",
-            message=f"Failed to post PR comment: {str(e)}",
+            message=f"Failed to post PR comment: {in_plain_words(e, f'PR #{pr_number} of {repo}')}",
         )
 
 
@@ -329,7 +329,7 @@ async def commit_to_branch(
         return FixApplicationResponse(
             success=False,
             method="branch",
-            message=f"Failed to commit to branch: {str(e)}",
+            message=f"Failed to commit to branch: {in_plain_words(e, f'PR #{pr_number} of {repo}')}",
         )
 
 

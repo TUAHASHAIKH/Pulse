@@ -7,8 +7,11 @@ import tarfile
 import httpx
 import pytest
 
+from app.agents import fix_applicator, review_runner
+from app.integrations import github_client as github_module
 from app.integrations import pr_snapshot as snapshot_module
 from app.integrations.github_client import GitHubClient
+from app.models.agent_models import ReviewRequest, ReviewSource
 
 
 def _client(handler):
@@ -89,3 +92,39 @@ def test_oversized_snapshot_is_refused_and_removed(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="MB"):
         asyncio.run(go())
     assert not (tmp_path / "t").exists()
+
+
+@pytest.mark.parametrize("answer, token, helps", [
+    (httpx.Response(401, json={"message": "Bad credentials"}), "t", "refused the token"),
+    (httpx.Response(404, json={"message": "Not Found"}), "", "pulse init"),                      # a private repository looks like this
+    (httpx.Response(404, json={"message": "Not Found"}), "t", "PR #7 of acme/shop"),
+    (httpx.Response(403, json={"message": "Resource not accessible by personal access token"}), "t", "Resource not accessible"),
+    (httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, json={"message": "API rate limit exceeded"}), "", "limit"),
+    (httpx.Response(406, json={"message": "Sorry, the diff exceeded the maximum number of lines (20000)"}), "t", "20000"),
+    (httpx.Response(502, text="<html>"), "t", "502"),
+    (httpx.ConnectError(""), "t", "can't be reached"),
+])
+def test_a_refusal_of_github_is_explained(monkeypatch, tmp_path, answer, token, helps):
+    """It said: Client error '401 Unauthorized' for url ... For more information check: https://developer.mozilla.org/..."""
+    def handler(request):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    client = _client(handler)
+    monkeypatch.setattr(github_module.settings, "github_token", token)
+    for module in (review_runner, fix_applicator):
+        monkeypatch.setattr(module, "github_client", client)
+    request = ReviewRequest(diff="", repo="acme/shop", pr_number=7, source=ReviewSource.MANUAL, project_root=str(tmp_path))
+    patch = "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n"
+
+    async def all_three():
+        return (
+            await review_runner.run_review(request),
+            await fix_applicator.post_as_pr_comment(patch, "why", "T", "acme/shop", 7),
+            await fix_applicator.commit_to_branch(patch, "why", "T", "0a1b2c3d", "acme/shop", 7),
+        )
+
+    for said in asyncio.run(all_three()):
+        assert helps in said.message
+        assert "http" not in said.message and "\n" not in said.message
