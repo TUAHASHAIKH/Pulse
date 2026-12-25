@@ -82,8 +82,9 @@ export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | nu
 
           {repair && (
             <RepairDetail
-              key={repair.finding_index}
+              key={`${repair.finding_index} ${repair.status} ${repair.duration_seconds}`} // a new fix starts without the notes of the old one
               repair={repair}
+              regenerating={pulse.repairsRunning.has(repair.finding_index)}
               fixes={fixes(repair)}
               reviewId={currentReview?.reviewId ?? ""}
               source={currentReview?.source}
@@ -98,11 +99,13 @@ export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | nu
 
 function RepairDetail({
   repair,
+  regenerating,
   fixes,
   reviewId,
   source,
 }: {
   repair: RepairResult;
+  regenerating: boolean;
   fixes: { index: number; title: string; severity: string; file: string; line: number }[];
   reviewId: string;
   source?: string;
@@ -240,7 +243,7 @@ function RepairDetail({
           )}
           {stale && (
             <div className={styles.actions}>
-              <RegenerateButton reviewId={reviewId} findingIndex={repair.finding_index} onDone={(ok, text) => setNote({ ok, text })} />
+              <RegenerateButton reviewId={reviewId} findingIndex={repair.finding_index} running={regenerating} onDone={(ok, text) => setNote({ ok, text })} />
               <span className={styles.note}>Your file changed after this fix was written. A new fix is written against the current code.</span>
             </div>
           )}
@@ -254,20 +257,21 @@ function RepairDetail({
 
 const requestRepair = (reviewId: string, findingIndex: number) => send("POST", "/api/repair", { review_id: reviewId, finding_index: findingIndex });
 
-function RegenerateButton({ reviewId, findingIndex, onDone }: { reviewId: string; findingIndex: number; onDone: (ok: boolean, text: string) => void }) {
+function RegenerateButton({ reviewId, findingIndex, running, onDone }: { reviewId: string; findingIndex: number; running: boolean; onDone: (ok: boolean, text: string) => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <button
       type="button"
       className={ui.btn}
-      disabled={busy}
+      disabled={busy || running}
       onClick={async () => {
         setBusy(true);
         const { ok, message } = await requestRepair(reviewId, findingIndex);
         onDone(ok, message);
+        setBusy(false); // from here on `running` says it
       }}
     >
-      <RefreshCw size={16} aria-hidden /> {busy ? "Regenerating…" : "Regenerate against current code"}
+      <RefreshCw size={16} aria-hidden /> {busy || running ? "Regenerating…" : "Regenerate against current code"}
     </button>
   );
 }
