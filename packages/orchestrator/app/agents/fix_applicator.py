@@ -2,7 +2,7 @@
 Pulse Orchestrator — Fix Applicator
 
 Handles the three methods of delivering a verified fix to the user:
-  1. Apply Locally  — uses `git apply` on the user's local filesystem
+  1. Apply Locally  — changes the files on the user's local filesystem
   2. PR Comment     — posts the patch as a GitHub PR comment
   3. Commit to Branch — pushes the fix to a pulse/fix-{id} branch on GitHub
 
@@ -21,6 +21,7 @@ from app.agents.formatter import code_block, plain
 from app.models.agent_models import FixApplicationResponse
 from app.integrations.github_client import github_client
 from app.utils.logger import setup_logger
+from app.validation import patches
 from app.validation.secret_scrub import is_scrubbed, scrub
 
 logger = setup_logger("pulse.fix")
@@ -256,102 +257,77 @@ async def apply_locally(
     project_root: str,
 ) -> FixApplicationResponse:
     """
-    Apply a patch to the user's local filesystem.
-    First cleans the patch and attempts `git apply` with whitespace tolerance flags.
-    If git apply fails, falls back to a resilient Python patch applier that directly modifies the file.
+    Apply a patch to the user's local filesystem: all of its files or none.
     """
-    import tempfile
-    import os
-
     logger.info(f"Applying fix locally to {project_root}...")
 
     if is_scrubbed(patch):
         return FixApplicationResponse(success=False, method="local", message=SCRUBBED_PATCH)
 
-    if not os.path.isdir(project_root):
+    root = Path(project_root)
+    if not root.is_dir():
         return FixApplicationResponse(
             success=False,
             method="local",
             message=f"Project directory not found: {project_root}",
         )
+    if patches.is_applied(patch, root):
+        return FixApplicationResponse(success=True, method="local", message="This fix is already in your files.")
 
-    # Step 1: Clean and normalize patch
-    cleaned_patch = _clean_patch(patch)
-
-    # Step 2: Try git apply with whitespace-forgiving flags
-    for flags in (
-        ["--whitespace=fix", "--ignore-space-change", "--ignore-whitespace"],
-        ["--whitespace=nowarn", "--ignore-space-change", "--ignore-whitespace", "--recount", "-C1"],
-        ["--whitespace=nowarn", "--ignore-space-change", "--ignore-whitespace", "--recount", "-C0", "--unidiff-zero"],
-    ):
-        patch_file = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".patch", delete=False, encoding="utf-8"
-            ) as f:
-                f.write(cleaned_patch)
-                patch_file = f.name
-
-            stat_res = subprocess.run(
-                ["git", "apply", "--stat"] + flags + [patch_file],
-                cwd=project_root,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=30,
-            )
-
-            apply_res = subprocess.run(
-                ["git", "apply"] + flags + [patch_file],
-                cwd=project_root,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=30,
-            )
-            if patch_file and os.path.exists(patch_file):
-                os.unlink(patch_file)
-
-            if apply_res.returncode == 0:
-                files_changed = []
-                for line in stat_res.stdout.strip().split("\n"):
-                    if "|" in line:
-                        filename = line.split("|")[0].strip()
-                        if filename:
-                            files_changed.append(filename)
-                logger.info(f"Fix applied locally via git apply ({len(files_changed)} file(s) changed)")
-                return FixApplicationResponse(
-                    success=True,
-                    method="local",
-                    message=f"Fix applied to {len(files_changed)} file(s). "
-                            f"Changes are unstaged — commit when ready.",
-                    files_changed=files_changed,
-                )
-        except Exception:
-            if patch_file and os.path.exists(patch_file):
-                os.unlink(patch_file)
-            continue
-
-    # Step 3: If all git apply attempts fail, use Python fallback applier
-    logger.info("git apply flags failed; attempting Python fallback patch applier...")
-    success, files_changed, error_msg = _apply_patch_python_fallback(cleaned_patch, project_root)
-    if success:
-        logger.info(f"Fix applied locally via Python fallback ({len(files_changed)} file(s) changed)")
+    def applied(files: list[str]) -> FixApplicationResponse:
+        logger.info(f"Fix applied locally ({len(files)} file(s) changed)")
         return FixApplicationResponse(
             success=True,
             method="local",
-            message=f"Fix applied to {len(files_changed)} file(s). "
+            message=f"Fix applied to {len(files)} file(s). "
                     f"Changes are unstaged — commit when ready.",
-            files_changed=files_changed,
+            files_changed=files,
         )
 
-    logger.error(f"Failed to apply patch: {error_msg}")
+    # Step 1: find the place by the code itself; the files get exactly the change that was tested
+    try:
+        fitted = patches.fit(patch, root)
+        for path, content in fitted.contents.items():
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        return applied(list(fitted.contents))
+    except patches.DoesNotFit as e:
+        reason = str(e)
+    except OSError as e:
+        return FixApplicationResponse(success=False, method="local", message=f"Could not write the fix: {e}")
+
+    # Step 2: let git try, which also accepts code that was indented differently
+    files = [c.path for c in patches.parse(patch)]
+    if any(patches.inside(root, f) is None for f in files):
+        return FixApplicationResponse(success=False, method="local", message=f"Could not apply patch: {reason}")
+
+    def on_disk() -> list[Optional[bytes]]:
+        return [(root / f).read_bytes() if (root / f).is_file() else None for f in files]
+
+    before = on_disk()
+    for flags in (
+        ["--whitespace=fix", "--ignore-space-change", "--ignore-whitespace"],
+        ["--whitespace=nowarn", "--ignore-space-change", "--ignore-whitespace", "-C1"],
+        ["--whitespace=nowarn", "--ignore-space-change", "--ignore-whitespace", "-C0", "--unidiff-zero"],
+    ):
+        try:
+            done = subprocess.run(
+                ["git", "apply", *flags, "-"],
+                input=patches.clean(patch).encode("utf-8"), cwd=root, capture_output=True, timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            break
+        # git can skip a patch and still report success
+        changed = [f for f, old, new in zip(files, before, on_disk()) if old != new]
+        if done.returncode == 0 and changed:
+            return applied(changed)
+
+    logger.error(f"Failed to apply patch: {reason}")
     return FixApplicationResponse(
         success=False,
         method="local",
-        message=f"Could not apply patch: {error_msg}",
+        message=f"Could not apply patch: {reason}",
     )
 
 

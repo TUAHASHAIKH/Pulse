@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from app.validation.patches import DoesNotFit, apply_to_text, clean, fit, is_applied, parse
+from app.validation.patches import DoesNotFit, apply_to_text, clean, fit, is_applied, is_in_text, parse
 
 PATCH = "--- a/{0}\n+++ b/{0}\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"
 
@@ -82,6 +82,17 @@ def test_what_is_already_there_is_recognised(tmp_path):
     put(tmp_path, "a.txt", b"one\ntwo\nthree\n")
     assert not is_applied(PATCH.format("a.txt"), tmp_path)
     assert not is_applied("", tmp_path)
+
+
+@pytest.mark.parametrize("content, applied", [
+    ("safe()\nx = 1\neval(y)\n", False),    # the new code is there, but so is the old
+    ("x = 1\nsafe()\n", True),
+    ("changed = 1\nsafe()\nx = 2\n", True),  # the lines around it changed since
+    ("nothing of it\n", False),
+])
+def test_old_code_that_is_still_there_means_not_applied(content, applied):
+    hunks = parse("--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n x = 1\n-eval(y)\n+safe()\n")[0].hunks
+    assert is_in_text(content, hunks) is applied
 
 
 def test_fences_and_git_headers_around_the_patch_are_ignored():

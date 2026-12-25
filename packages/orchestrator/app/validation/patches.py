@@ -157,14 +157,24 @@ def apply_to_text(content: str, hunks: list[Hunk]) -> str:
     return text + "\n" if closed and lines else text.removesuffix("\r")
 
 
-def undo_in_text(content: str, hunks: list[Hunk]) -> str:
-    """The content before the hunks. Raises DoesNotFit when they are not in it."""
-    swap = {"+": "-", "-": "+", " ": " "}
-    back, shift = [], 0
+def is_in_text(content: str, hunks: list[Hunk]) -> bool:
+    """True when the content already has the new code, and no longer the old code."""
+    lines = content.split("\n")
+    shift = 0
     for hunk in hunks:
-        back.append(Hunk(hunk.start + shift, [(swap[sign], text) for sign, text in hunk.lines]))
+        places = _find(lines, hunk.new)
+        here = hunk.start - 1 + shift in places
         shift += len(hunk.new) - len(hunk.old)
-    return apply_to_text(content, back)
+        if here:
+            continue
+        added = [text for sign, text in hunk.lines if sign == "+"]
+        removed = [text for sign, text in hunk.lines if sign == "-"]
+        if removed and _find(lines, hunk.old):
+            return False
+        # the lines around it may have changed since
+        if not places and not (added and removed and _find(lines, added) and not _find(lines, removed)):
+            return False
+    return True
 
 
 def _diff(change: Change, before: str, after: str) -> str:
@@ -220,8 +230,6 @@ def is_applied(patch: str, root: Path) -> bool:
         target = inside(root, change.path)
         if target is None or not target.is_file():
             return False
-        try:
-            undo_in_text(target.read_bytes().decode("utf-8", errors="surrogateescape"), change.hunks)
-        except DoesNotFit:
+        if not is_in_text(target.read_bytes().decode("utf-8", errors="surrogateescape"), change.hunks):
             return False
     return bool(changes)
