@@ -79,6 +79,16 @@ class ParsedDiff:
                 return True
         return False
 
+    def new_lines(self, file: str) -> list[tuple[int, str]]:
+        """(number, text) of every line of the changed file that is shown: the added and the unchanged ones."""
+        if self.full_file:
+            return self.added_lines.get(file, [])
+        return [
+            (number, line[1:])
+            for hunk in self.hunks_by_file.get(file, [])
+            for number, line in enumerate((x for x in hunk.lines if x[:1] in ("+", " ", "")), hunk.new_start)
+        ]
+
     def get_hunks_for_file(self, file: str) -> list[DiffHunk]:
         return self.hunks_by_file.get(file, [])
 

@@ -74,20 +74,19 @@ def _evidence_lines(finding: Finding) -> list[str]:
     return out
 
 
+def quoted_at(finding: Finding, lines: list[tuple[int, str]]) -> list[int]:
+    """Where the quoted code is, line by line. Of several places the one nearest to the reported line."""
+    found = []
+    for ev in _evidence_lines(finding):
+        matches = [n for n, line in lines if line.strip() == ev] or [n for n, line in lines if ev in line]
+        if matches:
+            found.append(min(matches, key=lambda n: abs(n - finding.line)))
+    return found
+
+
 def edit_span(finding: Finding, lines: Optional[list[str]]) -> tuple[int, int]:
     """1-based (start, end) of the code this finding's fix will most likely change."""
-    reported = max(1, finding.line or 1)
-    if not lines:
-        return reported, reported
-    hits: list[int] = []
-    for ev in _evidence_lines(finding):
-        matches = [n for n, line in enumerate(lines, 1) if line.strip() == ev]
-        if not matches:
-            matches = [n for n, line in enumerate(lines, 1) if ev in line]
-        if matches:
-            hits.append(min(matches, key=lambda n: abs(n - reported)))  # nearest to the reported line
-    if not hits:
-        return reported, reported
+    hits = quoted_at(finding, list(enumerate(lines or [], 1))) or [max(1, finding.line)]
     return min(hits), max(hits)
 
 

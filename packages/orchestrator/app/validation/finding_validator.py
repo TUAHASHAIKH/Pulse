@@ -4,6 +4,7 @@ Post-agent validation gate — rejects hallucinated or out-of-domain findings.
 
 from __future__ import annotations
 
+from app.agents.repair_planner import quoted_at
 from app.context.diff_parser import ParsedDiff
 from app.models.agent_models import AgentResult, Finding
 from app.settings_store import get_setting
@@ -97,6 +98,17 @@ def _file_of(finding: Finding, parsed: ParsedDiff) -> str:
     return files[0] if files else finding.file
 
 
+def _line_of(finding: Finding, parsed: ParsedDiff) -> int:
+    """
+    The line of the quoted code. Agents miscount: the wrong line was shown, an
+    ignore comment was not seen, and far off the finding was thrown away.
+    """
+    quoted = quoted_at(finding, parsed.new_lines(finding.file))
+    if not quoted or min(quoted) <= finding.line <= max(quoted):
+        return finding.line
+    return quoted[0]
+
+
 def validate_finding(
     finding: Finding,
     agent_name: str,
@@ -160,6 +172,7 @@ def validate_agent_results(
         filtered = dict(result.filtered)
         for finding in result.findings:
             finding.file = _file_of(finding, parsed)
+            finding.line = _line_of(finding, parsed)
             ok, reason = validate_finding(
                 finding, result.agent_name, diff, parsed, changed_files
             )

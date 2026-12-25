@@ -58,6 +58,46 @@ def test_new_category_names_are_kept_not_dropped():
     assert out.filtered == {"another agent's category": 1}
 
 
+ROUTES = """diff --git a/routes.js b/routes.js
+--- a/routes.js
++++ b/routes.js
+@@ -10,5 +10,9 @@
+ const users = db.collection("users");
+-app.use(requireLogin);
++app.get("/a", async (req, res) => {
++  res.json(await users.find(req.query));
++});
++
++app.get("/b", async (req, res) => {
++  res.json(await users.find(req.query));
++});
+ app.listen(3000);
+"""
+
+
+@pytest.mark.parametrize("said, evidence, right", [
+    (14, 'app.get("/a", async (req, res) => {', 11),       # a few lines off
+    (400, '+app.get("/b", async (req, res) => {', 15),     # far off: the finding was thrown away
+    (17, "res.json(await users.find(req.query));", 16),    # twice in the file: the nearest one
+    (10, "res.json(await users.find(req.query));", 12),
+    (13, 'app.get("/a", async (req, res) => {\n  res.json(await users.find(req.query));\n});\n\napp.get("/b", async (req, res) => {', 13),  # inside the quote
+    (12, "app.listen(3000);", 18),                         # a line that did not change
+    (11, "-app.use(requireLogin);", 11),                   # a removed line has no number any more
+])
+def test_the_line_is_where_the_quoted_code_is(said, evidence, right):
+    """The model often miscounts, but it quotes the code."""
+    finding = f(Severity.CRITICAL, "nosql-injection", file="routes.js", line=said, evidence=evidence)
+    [out] = validate_agent_results([AgentResult(agent_name="security", findings=[finding])], ROUTES, parse_diff(ROUTES), ["routes.js"])
+    assert [x.line for x in out.findings] == [right]
+
+
+def test_the_line_is_right_in_a_full_audit_too():
+    files = "## File: a.py\n```\n" + "\n".join(f"x{n} = {n}" for n in range(1, 200)) + "\n```"
+    finding = f(Severity.WARNING, file="a.py", line=61, evidence="x150 = 150")
+    [out] = validate_agent_results([AgentResult(agent_name="code_quality", findings=[finding])], files, parse_diff(files), ["a.py"])
+    assert [x.line for x in out.findings] == [150]
+
+
 def test_category_owner():
     assert category_owner("XSS") == "security"
     assert category_owner("blocking-io") == "performance"
