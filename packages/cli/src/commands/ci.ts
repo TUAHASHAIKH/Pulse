@@ -17,21 +17,18 @@
  * orchestrator logs can't corrupt them.
  */
 
-import { exec } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import treeKill from "tree-kill";
 import type { ChildProcess } from "node:child_process";
 import { postJson, type Finding, type Review, type Severity } from "../utils/api.js";
+import { changesSince, gitRoot, lastCommit, localChanges } from "../utils/git.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import { spawnOrchestrator, waitForHealthy } from "../utils/process.js";
 import { getCliVersion } from "../utils/version.js";
 import { resolvePaths } from "./review.js";
 
-const execAsync = promisify(exec);
-const MAX_BUFFER = 1024 * 1024 * 20;
 
 const RANK: Record<Severity, number> = { critical: 3, warning: 2, info: 1 };
 
@@ -127,35 +124,10 @@ async function buildRequest(options: CiOptions, projectRoot: string): Promise<Re
     if (!m) throw new Error(`--pr must look like owner/repo#123 (got "${options.pr}")`);
     return { repo: m[1], pr_number: parseInt(m[2], 10), project_root: projectRoot };
   }
-  const diff = await localDiff(options.base);
+  // with nothing changed, as in most CI jobs, the last commit is reviewed
+  const diff = options.base ? await changesSince(projectRoot, options.base)
+    : (await localChanges(projectRoot)).diff || (await lastCommit(projectRoot));
   return diff.trim() ? { diff, project_root: projectRoot } : null;
-}
-
-async function localDiff(base?: string): Promise<string> {
-  const run = async (cmd: string) => (await execAsync(cmd, { maxBuffer: MAX_BUFFER })).stdout;
-  if (base) return run(`git diff ${quote(base)}...HEAD`);
-  const staged = await run("git diff --cached");
-  if (staged.trim()) return staged;
-  const unstaged = await run("git diff HEAD");
-  if (unstaged.trim()) return unstaged;
-  try {
-    return await run("git diff HEAD~1 HEAD"); // clean tree (CI): review the last commit
-  } catch {
-    return "";
-  }
-}
-
-function quote(ref: string): string {
-  if (!/^[\w./~^@{}-]+$/.test(ref)) throw new Error(`Invalid git ref: ${ref}`);
-  return ref;
-}
-
-async function gitRoot(): Promise<string> {
-  try {
-    return (await execAsync("git rev-parse --show-toplevel")).stdout.trim();
-  } catch {
-    throw new Error("Not inside a git repository");
-  }
 }
 
 // ─── Orchestrator ───

@@ -33,6 +33,7 @@ import {
   PULSE_RED,
 } from "../utils/ui.js";
 import { postJson, type Review } from "../utils/api.js";
+import { gitRoot, localChanges } from "../utils/git.js";
 import { showReview } from "../utils/results.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import {
@@ -129,7 +130,6 @@ export async function reviewCommand(options: {
   // ── Diff / PR Mode (existing behavior) ──
 
   // 2. Build the review payload
-  const projectRoot = process.cwd();
   let body: Record<string, string | number>;
 
   if (options.pr) {
@@ -143,7 +143,7 @@ export async function reviewCommand(options: {
     }
 
     const [, repo, prNumber] = match;
-    body = { repo, pr_number: parseInt(prNumber, 10), project_root: projectRoot };
+    body = { repo, pr_number: parseInt(prNumber, 10), project_root: await gitRoot().catch(() => process.cwd()) };
     printInfo(`Reviewing PR #${prNumber} on ${repo}`);
   } else {
     // Get diff from git
@@ -151,17 +151,8 @@ export async function reviewCommand(options: {
     diffSpinner.start();
 
     try {
-      // Try staged changes first, fall back to all changes
-      let { stdout: diff } = await execAsync("git diff --cached", {
-        maxBuffer: 1024 * 1024 * 5,
-      });
-
-      if (!diff.trim()) {
-        const result = await execAsync("git diff HEAD", {
-          maxBuffer: 1024 * 1024 * 5,
-        });
-        diff = result.stdout;
-      }
+      const root = await gitRoot();
+      const { diff } = await localChanges(root);
 
       if (!diff.trim()) {
         diffSpinner.fail("No changes detected (git diff is empty)");
@@ -170,13 +161,11 @@ export async function reviewCommand(options: {
         process.exit(1);
       }
 
-      body = { diff, project_root: projectRoot };
+      body = { diff, project_root: root };
       const lineCount = diff.split("\n").length;
       diffSpinner.succeed(`Got diff (${lineCount} lines)`);
-    } catch {
-      diffSpinner.fail(
-        "Failed to get git diff. Are you in a git repository?"
-      );
+    } catch (err) {
+      diffSpinner.fail(`Could not get the changes from git: ${(err as Error).message}`);
       process.exit(1);
     }
   }
@@ -207,6 +196,7 @@ export async function reviewCommand(options: {
     process.exit(1);
   }
 }
+
 
 
 // ─── Pre-Push Review Mode ───
