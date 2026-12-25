@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import treeKill from "tree-kill";
 import type { ChildProcess } from "node:child_process";
+import { postJson, type Finding, type Review, type Severity } from "../utils/api.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import { spawnOrchestrator, waitForHealthy } from "../utils/process.js";
 import { getCliVersion } from "../utils/version.js";
@@ -32,29 +33,7 @@ import { resolvePaths } from "./review.js";
 const execAsync = promisify(exec);
 const MAX_BUFFER = 1024 * 1024 * 20;
 
-type Severity = "critical" | "warning" | "info";
 const RANK: Record<Severity, number> = { critical: 3, warning: 2, info: 1 };
-
-interface CiFinding {
-  file: string;
-  line: number;
-  severity: Severity;
-  category: string;
-  title: string;
-  explanation: string;
-  suggested_fix?: string;
-  confidence?: number;
-  evidence?: string;
-  source?: string;
-  rule_id?: string | null;
-}
-
-interface CiResult {
-  status: string;
-  review_id?: string;
-  message?: string;
-  results?: Array<{ agent_name: string; error?: string | null; findings: CiFinding[] }>;
-}
 
 export interface CiOptions {
   pr?: string;
@@ -93,12 +72,7 @@ export async function ciReviewCommand(options: CiOptions): Promise<void> {
       return;
     }
 
-    const res = await fetch(`${baseUrl}/api/review`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = (await res.json()) as CiResult;
+    const data = await postJson<Review>(`${baseUrl}/api/review`, body);
 
     if (options.json) {
       await writeFile(options.json, JSON.stringify(data, null, 2), "utf-8");
@@ -218,7 +192,7 @@ function log(msg: string): void {
   process.stderr.write(`[pulse] ${msg}\n`);
 }
 
-function printSummary(findings: Array<CiFinding & { agent: string }>): void {
+function printSummary(findings: Array<Finding & { agent: string }>): void {
   const order = [...findings].sort((a, b) => (RANK[b.severity] || 0) - (RANK[a.severity] || 0));
   const counts = { critical: 0, warning: 0, info: 0 };
   for (const f of findings) counts[f.severity] = (counts[f.severity] || 0) + 1;
@@ -243,7 +217,7 @@ export function fingerprint(category: string, file: string, evidence: string): s
   return createHash("sha256").update(raw, "utf8").digest("hex").slice(0, 16);
 }
 
-export function toSarif(findings: Array<CiFinding & { agent: string }>): Record<string, unknown> {
+export function toSarif(findings: Array<Finding & { agent: string }>): Record<string, unknown> {
   const rules = new Map<string, Record<string, unknown>>();
   const results = findings.map((f) => {
     const ruleId = `${f.agent}/${f.category}`;

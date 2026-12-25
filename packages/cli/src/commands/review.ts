@@ -36,6 +36,7 @@ import {
   PULSE_RED,
   PULSE_GRAY,
 } from "../utils/ui.js";
+import { postJson, type Review } from "../utils/api.js";
 import { ensureVenv, installDeps } from "../utils/python.js";
 import {
   spawnOrchestrator,
@@ -95,33 +96,7 @@ export async function reviewCommand(options: {
     auditSpinner.start();
 
     try {
-      const res = await fetch(`${baseUrl}/api/review/full`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ force: options.force || false }),
-      });
-
-      const data = await res.json() as {
-        status: string;
-        review_id?: string;
-        message?: string;
-        scan_stats?: {
-          files_total: number;
-          files_to_scan: number;
-          files_skipped: number;
-          files_oversized: number;
-        };
-        results?: Array<{
-          agent_name: string;
-          error?: string | null;
-          findings: Array<{
-            severity: string;
-            title: string;
-            file: string;
-            explanation: string;
-          }>;
-        }>;
-      };
+      const data = await postJson<Review>(`${baseUrl}/api/review/full`, { force: options.force || false });
 
       if (data.status === "error") {
         auditSpinner.fail(`Audit failed: ${data.message}`);
@@ -260,27 +235,7 @@ export async function reviewCommand(options: {
   reviewSpinner.start();
 
   try {
-    const res = await fetch(`${baseUrl}/api/review`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-    const data = await res.json() as {
-      status: string;
-      review_id?: string;
-      message?: string;
-      results?: Array<{
-        agent_name: string;
-        error?: string | null;
-        findings: Array<{
-          severity: string;
-          title: string;
-          file: string;
-          explanation: string;
-        }>;
-      }>;
-    };
+    const data = await postJson<Review>(`${baseUrl}/api/review`, body);
 
     if (data.status === "error") {
       reviewSpinner.fail(`Review failed: ${data.message}`);
@@ -447,30 +402,7 @@ async function handlePushReview(
   let infoCount = 0;
 
   try {
-    const res = await fetch(`${baseUrl}/api/review`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ diff, project_root: projectRoot }),
-    });
-
-    const data = await res.json() as {
-      status: string;
-      review_id?: string;
-      message?: string;
-      results?: Array<{
-        agent_name: string;
-        error?: string | null;
-        findings: Array<{
-          severity: string;
-          title: string;
-          file: string;
-        }>;
-      }>;
-      repair_results?: Array<{
-        status: string;
-        finding_title: string;
-      }>;
-    };
+    const data = await postJson<Review>(`${baseUrl}/api/review`, { diff, project_root: projectRoot });
 
     if (data.status === "error") {
       reviewSpinner.fail(`Review failed: ${data.message}`);
