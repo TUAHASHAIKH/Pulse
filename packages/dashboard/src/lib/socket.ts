@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo, useCallback } from "react";
 import { io, Socket } from "socket.io-client";
 import type { AgentStatus } from "./agents";
 import { getOrchestratorUrl } from "./config";
+import { catchUp, isRunning, type EarlierEvent } from "./review";
 
 /* ─── Types ─── */
 
@@ -119,23 +120,7 @@ export interface RepairResult {
 export interface PulseEvent {
   id: string;
   timestamp: number;
-  type:
-    | "webhook_received"
-    | "review_started"
-    | "agent_started"
-    | "agent_completed"
-    | "review_completed"
-    | "review_cancelled"
-    | "review_failed"
-    | "repair_completed"
-    | "repair_started"
-    | "repair_attempt"
-    | "repair_succeeded"
-    | "repair_failed"
-    | "repair_skipped"
-    | "static_analysis_completed"
-    | "findings_suppressed"
-    | "fix_delivered";
+  type: (typeof EVENT_TYPES)[number];
   payload: Record<string, any>;
 }
 
@@ -174,6 +159,25 @@ export function repairCovers(r: RepairResult, findingIndex: number): boolean {
 
 /* ─── Constants ─── */
 
+const EVENT_TYPES = [
+  "webhook_received",
+  "review_started",
+  "static_analysis_completed",
+  "agent_started",
+  "agent_completed",
+  "findings_suppressed",
+  "review_completed",
+  "review_cancelled",
+  "review_failed",
+  "repair_started",
+  "repair_attempt",
+  "repair_succeeded",
+  "repair_failed",
+  "repair_skipped",
+  "repair_completed",
+  "fix_delivered",
+] as const;
+
 
 /* ─── Hook ─── */
 
@@ -198,34 +202,13 @@ export function usePulseSocket() {
       console.log("[Pulse] Disconnected from Orchestrator");
     });
 
-    const addEvent = (type: PulseEvent["type"], payload: Record<string, any>) => {
-      setEvents((prev) => [
-        {
-          id: `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          timestamp: Date.now(),
-          type,
-          payload,
-        },
-        ...prev,
-      ]);
-    };
-
-    socketInstance.on("webhook_received", (data) => addEvent("webhook_received", data));
-    socketInstance.on("review_started", (data) => addEvent("review_started", data));
-    socketInstance.on("agent_started", (data) => addEvent("agent_started", data));
-    socketInstance.on("agent_completed", (data) => addEvent("agent_completed", data));
-    socketInstance.on("review_completed", (data) => addEvent("review_completed", data));
-    socketInstance.on("repair_started", (data) => addEvent("repair_started", data));
-    socketInstance.on("repair_attempt", (data) => addEvent("repair_attempt", data));
-    socketInstance.on("repair_succeeded", (data) => addEvent("repair_succeeded", data));
-    socketInstance.on("repair_failed", (data) => addEvent("repair_failed", data));
-    socketInstance.on("repair_skipped", (data) => addEvent("repair_skipped", data));
-    socketInstance.on("static_analysis_completed", (data) => addEvent("static_analysis_completed", data));
-    socketInstance.on("findings_suppressed", (data) => addEvent("findings_suppressed", data));
-    socketInstance.on("fix_delivered", (data) => addEvent("fix_delivered", data));
-    socketInstance.on("review_cancelled", (data) => addEvent("review_cancelled", data));
-    socketInstance.on("review_failed", (data) => addEvent("review_failed", data));
-    socketInstance.on("repair_completed", (data) => addEvent("repair_completed", data));
+    for (const type of EVENT_TYPES) {
+      socketInstance.on(type, (payload) => {
+        const event = { id: `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, timestamp: Date.now(), type, payload };
+        setEvents((prev) => [event, ...prev]);
+      });
+    }
+    socketInstance.on("catch_up", (earlier: EarlierEvent[]) => setEvents((prev) => catchUp(prev, earlier, Date.now())));
 
     setSocket(socketInstance);
 
@@ -353,8 +336,7 @@ export function usePulseSocket() {
     const cancelled = Boolean(cancelEvent);
     const failEvent = events.find((e) => e.type === "review_failed" && e.payload.review_id === reviewId);
 
-    // It's active if we have more starts than completions (a batch is currently running)
-    const isActive = !cancelled && !failEvent && allStarts.length > allCompletions.length;
+    const isActive = isRunning(events, reviewId);
 
     const totalFindings = allCompletions.reduce(
       (sum, e) => sum + (e.payload.total_findings || 0),

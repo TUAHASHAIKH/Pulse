@@ -18,10 +18,16 @@ Events emitted:
   - "findings_suppressed"         → findings marked as "not a bug" before
   - "repair_started", "repair_attempt", "repair_succeeded", "repair_failed", "repair_skipped", "repair_completed"
   - "fix_delivered"               → a fix was applied, committed or posted
+  - "catch_up"                    → to a page that just connected: the events so far of every running review
+
+Every event of a review names it in "review_id".
 
 Guard and Heal run as their own programs. The dashboard reads their incidents
 from /api/incidents instead.
 """
+
+import time
+from contextvars import ContextVar
 
 import socketio
 from app.origins import ALLOWED_ORIGINS
@@ -42,14 +48,22 @@ sio = socketio.AsyncServer(
 socket_app = socketio.ASGIApp(sio)
 
 
+# The review that the current task works for. It ends up in every event, so
+# that two reviews at the same time are not mixed up.
+current_review: ContextVar[str | None] = ContextVar("current_review", default=None)
+
+# The events so far of every review that runs now
+_running: dict[str, list[dict]] = {}
+
+
 # ─── Connection Handlers ───
 
 @sio.event
 async def connect(sid, environ):
     """Called when a dashboard client connects."""
     logger.info(f"🔌 Dashboard client connected: {sid}")
-    # Send a welcome event so the client knows it's connected
-    await sio.emit("connected", {"message": "Connected to Pulse orchestrator"}, room=sid)
+    # `git push` opens the page when the review has started already, and a page can be reloaded
+    await sio.emit("catch_up", [event for events in _running.values() for event in events], room=sid)
 
 
 @sio.event
@@ -71,5 +85,19 @@ async def emit_event(event_name: str, data: dict):
         event_name: The Socket.io event name (e.g. "webhook_received")
         data: The event payload as a dict
     """
+    if current_review.get():
+        data = {"review_id": current_review.get(), **data}
+    _remember(event_name, data)
     await sio.emit(event_name, data)
     logger.debug(f"📡 Emitted '{event_name}' to {len(sio.manager.rooms.get('/', {}))} client(s)")
+
+
+def _remember(event_name: str, data: dict) -> None:
+    """For pages that connect while the review runs. After that they find it in the history."""
+    review_id = data.get("review_id")
+    if event_name == "review_started":
+        _running[review_id] = []
+    if review_id in _running:
+        _running[review_id].append({"type": event_name, "payload": data, "timestamp": time.time()})
+    if event_name in ("review_completed", "review_failed", "review_cancelled"):
+        _running.pop(review_id, None)

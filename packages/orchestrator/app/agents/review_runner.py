@@ -33,7 +33,7 @@ from app.agents.formatter import format_as_github_comment
 from app.agents import fix_applicator
 from app.integrations.github_client import github_client
 from app.integrations.pr_snapshot import pr_snapshot
-from app.ws.socket_server import emit_event
+from app.ws.socket_server import current_review, emit_event
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.review")
@@ -111,6 +111,7 @@ async def run_review(request: ReviewRequest) -> ReviewAPIResponse:
     request = request.model_copy(update={"review_id": review_id})
     started_at = time.time()
 
+    current_review.set(review_id)
     task = asyncio.create_task(_run_review(request, review_id, started_at))
     _active[review_id] = task
     try:

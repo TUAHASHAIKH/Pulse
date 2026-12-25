@@ -22,7 +22,7 @@ from app.agents.review_runner import get_review
 from app.config import get_project_root
 from app.integrations.pr_snapshot import pr_snapshot
 from app.models.agent_models import Finding, ReviewRequest
-from app.ws.socket_server import emit_event
+from app.ws.socket_server import current_review, emit_event
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.repair.on_demand")
@@ -104,6 +104,7 @@ async def _repair(
 ) -> None:
     request = review["request"]
     start = time.time()
+    current_review.set(review_id)
     await emit_event("agent_started", {
         "agent": "repair",
         "status": "scanning",
