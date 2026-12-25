@@ -229,21 +229,17 @@ def run_eslint(files: list[Path], root: Path) -> tuple[list[StaticFinding], bool
 
 def run_syntax(rel_path: str, content: str) -> list[StaticFinding]:
     """
-    Python (ast), JSON and plain JS (`node --check`) results come from real
-    parsers → auto-reported. TS/JSX fall back to a delimiter heuristic → hint only.
+    Errors from real parsers (Python, JSON, `node --check`) are auto-reported.
+    A guess, for example by counting brackets in TypeScript, is only a hint.
     """
-    ext = Path(rel_path).suffix.lower()
-    parser_backed = ext in {".py", ".json"} or (
-        ext in {".js", ".mjs", ".cjs"} and shutil.which("node") is not None
-    )
-    findings = []
-    for issue in check_syntax_for_file(content, rel_path):
-        findings.append(StaticFinding(
+    return [
+        StaticFinding(
             tool="syntax", rule_id=issue.error_type or "SyntaxError", agent="code_quality",
             category="syntax-error",
-            severity=Severity.CRITICAL if parser_backed else Severity.WARNING,
-            confidence=0.98 if parser_backed else 0.6,
+            severity=Severity.CRITICAL if issue.certain else Severity.WARNING,
+            confidence=0.98 if issue.certain else 0.6,
             file=rel_path, line=issue.line, message=issue.message,
-            evidence=issue.evidence, auto_report=parser_backed,
-        ))
-    return findings
+            evidence=issue.evidence, auto_report=issue.certain,
+        )
+        for issue in check_syntax_for_file(content, rel_path)
+    ]

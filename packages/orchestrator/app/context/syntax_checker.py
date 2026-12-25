@@ -28,6 +28,23 @@ class SyntaxIssue:
     message: str
     evidence: str = ""
     error_type: str = "SyntaxError"
+    certain: bool = True  # False: a guess, which the agent should check
+
+
+# Files whose own tools allow comments and a comma after the last item
+_WITH_COMMENTS = re.compile(
+    r"(?:^|/)(?:(?:ts|js)config(?:\.[\w.-]+)?|\.(?:eslintrc|babelrc|jshintrc|swcrc|prettierrc|stylelintrc)|tslint|"
+    r"devcontainer|deno|nx|project|turbo|biome|angular|wrangler|typedoc|renovate|lerna|\.vscode/[^/]+|\.devcontainer/.+)\.json$",
+    re.IGNORECASE,
+)
+_NEVER_COMMENTS = {"package.json", "composer.json"}
+_STRING = r'("(?:\\.|[^"\\\n])*")'
+
+
+def _without_comments(text: str) -> str:
+    """JSON as VS Code and TypeScript read it. Everything keeps its line and column."""
+    text = re.sub(_STRING + r"|//[^\n]*|/\*.*?\*/", lambda m: m[1] or re.sub(r"[^\n]", " ", m[0]), text, flags=re.DOTALL)
+    return re.sub(_STRING + r",?|,(?=\s*[}\]])", lambda m: m[0] if m[1] else " ", text)
 
 
 def check_python_syntax(content: str, filename: str) -> list[SyntaxIssue]:
@@ -58,107 +75,87 @@ def check_python_syntax(content: str, filename: str) -> list[SyntaxIssue]:
 
 def check_json_syntax(content: str, filename: str) -> list[SyntaxIssue]:
     """Check JSON syntax using standard json.loads."""
-    issues: list[SyntaxIssue] = []
     try:
         json.loads(content)
+        return []
     except json.JSONDecodeError as e:
-        lines = content.splitlines()
-        line = e.lineno
-        snippet = lines[line - 1].strip() if 0 < line <= len(lines) else ""
-        issues.append(
-            SyntaxIssue(
-                file=filename,
-                line=line,
-                message=f"JSONDecodeError: {e.msg}",
-                evidence=snippet,
-                error_type="JSONDecodeError",
-            )
+        error = e
+    certain = True
+    if Path(filename).name.lower() not in _NEVER_COMMENTS:
+        try:
+            json.loads(_without_comments(content))
+            if _WITH_COMMENTS.search(filename.replace("\\", "/")):
+                return []
+            certain = False  # only comments or a last comma: some programs read that, most don't
+        except json.JSONDecodeError as e:
+            error = e
+    lines = content.splitlines()
+    snippet = lines[error.lineno - 1].strip() if 0 < error.lineno <= len(lines) else ""
+    return [SyntaxIssue(
+        file=filename, line=error.lineno, message=f"JSONDecodeError: {error.msg}",
+        evidence=snippet, error_type="JSONDecodeError", certain=certain,
+    )]
+
+
+def _node_check(node: str, content: str, suffix: str) -> Optional[tuple[int, str, str]]:
+    """(line, message, code) of the first error node finds, or None."""
+    fd, path = tempfile.mkstemp(suffix=suffix)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(content)
+        proc = subprocess.run(
+            [node, "--check", path],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
         )
-    return issues
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if proc.returncode == 0:
+        return None
+    output = proc.stderr or proc.stdout or ""
+    # "<path>:12\n<code line>\n<caret>\n\nSyntaxError: ..."
+    # (the code/caret lines are blank for "Unexpected end of input")
+    place = re.search(re.escape(os.path.basename(path)) + r":(\d+)", output)
+    error = re.search(r"^(SyntaxError:[^\r\n]+)", output, re.MULTILINE)
+    if not place or not error:
+        return 1, output.strip().splitlines()[-1] if output.strip() else "Syntax error", ""
+    code = output[place.end():].lstrip("\r\n").splitlines()
+    snippet = code[0].strip() if code else ""
+    return int(place[1]), error[1].strip(), "" if snippet.startswith("SyntaxError") else snippet
 
 
 def check_js_syntax(content: str, filename: str) -> list[SyntaxIssue]:
     """
     Check JavaScript syntax using `node --check` if node is available.
     """
-    issues: list[SyntaxIssue] = []
-    node_bin = shutil.which("node")
-    if not node_bin:
-        return _check_delimiters(content, filename)
-
+    node = shutil.which("node")
     ext = Path(filename).suffix.lower()
-    if ext not in {".js", ".mjs", ".cjs"}:
+    if not node or ext not in {".js", ".mjs", ".cjs"}:
         # TypeScript or JSX requires transpiler, fallback to delimiter check
         return _check_delimiters(content, filename)
 
-    suffix = ext if ext else ".js"
     # Node 22's `--check` silently passes files it auto-detects as ES modules
     # (e.g. a .js file using `export`), even when they don't parse. Checking
     # them as .mjs forces a real ESM parse. Plain CommonJS stays .js so strict
     # mode rules don't flag valid sloppy-mode scripts.
-    if suffix == ".js" and re.search(r"^\s*(?:import|export)\b", content, re.MULTILINE):
-        suffix = ".mjs"
-    tmp_path = None
+    code = re.sub(r"/\*.*?\*/", "", content, flags=re.DOTALL)
+    module = ext == ".js" and re.search(r"^\s*(?:import|export)\b", code, re.MULTILINE) is not None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=suffix, delete=False, encoding="utf-8"
-        ) as tmp:
-            tmp.write(content)
-            tmp_path = tmp.name
-
-        proc = subprocess.run(
-            [node_bin, "--check", tmp_path],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5,
-        )
-        if proc.returncode != 0:
-            stderr = proc.stderr or proc.stdout or ""
-            # Node's output: "<tmp_path>:12\n<code line>\n<caret>\n\nSyntaxError: ..."
-            # (the code/caret lines are blank for "Unexpected end of input")
-            loc = re.search(re.escape(os.path.basename(tmp_path)) + r":(\d+)", stderr)
-            err = re.search(r"^(SyntaxError:[^\r\n]+)", stderr, re.MULTILINE)
-            if loc and err:
-                line = int(loc.group(1))
-                after_loc = stderr[loc.end():].lstrip("\r\n").splitlines()
-                snippet = after_loc[0].strip() if after_loc else ""
-                if snippet.startswith("SyntaxError"):
-                    snippet = ""
-                msg = err.group(1).strip()
-                issues.append(
-                    SyntaxIssue(
-                        file=filename,
-                        line=line,
-                        message=msg,
-                        evidence=snippet,
-                        error_type="SyntaxError",
-                    )
-                )
-            else:
-                # General syntax error fallback
-                first_line = stderr.strip().splitlines()[-1] if stderr.strip() else "Syntax error"
-                issues.append(
-                    SyntaxIssue(
-                        file=filename,
-                        line=1,
-                        message=first_line,
-                        evidence="",
-                        error_type="SyntaxError",
-                    )
-                )
-    except Exception as e:
+        error = _node_check(node, content, ".mjs" if module else ext)
+        if error and ext == ".js" and not module and not _node_check(node, content, ".mjs"):
+            error = None  # a module only by its package.json
+    except (OSError, subprocess.TimeoutExpired) as e:
         logger.debug(f"Node syntax check failed: {e}")
         return _check_delimiters(content, filename)
-    finally:
-        if tmp_path and os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-
-    return issues
+    if not error:
+        return []
+    line, message, snippet = error
+    if "Unexpected token '<'" in message or "@flow" in content[:500]:
+        # React components in a .js file, or Flow types: right for their build tool, but not for node
+        return _check_delimiters(content, filename)
+    return [SyntaxIssue(file=filename, line=line, message=message, evidence=snippet)]
 
 
 def _check_delimiters(content: str, filename: str) -> list[SyntaxIssue]:
@@ -222,6 +219,7 @@ def _check_delimiters(content: str, filename: str) -> list[SyntaxIssue]:
                                 message=f"SyntaxError: Unmatched closing delimiter '{ch}'",
                                 evidence=line.strip(),
                                 error_type="SyntaxError",
+                                certain=False,
                             )
                         ]
                     top_ch, top_line = stack.pop()
@@ -233,6 +231,7 @@ def _check_delimiters(content: str, filename: str) -> list[SyntaxIssue]:
                                 message=f"SyntaxError: Mismatched delimiter: expected '{pairs[top_ch]}' to match '{top_ch}' on line {top_line}, but found '{ch}'",
                                 evidence=line.strip(),
                                 error_type="SyntaxError",
+                                certain=False,
                             )
                         ]
             i += 1
@@ -245,6 +244,7 @@ def _check_delimiters(content: str, filename: str) -> list[SyntaxIssue]:
                 message="SyntaxError: Unterminated template literal (unclosed backtick)",
                 evidence=lines[-1].strip() if lines else "",
                 error_type="SyntaxError",
+                certain=False,
             )
         ]
 
@@ -258,6 +258,7 @@ def _check_delimiters(content: str, filename: str) -> list[SyntaxIssue]:
                 message=f"SyntaxError: Unclosed delimiter '{unclosed_ch}' (missing closing '{pairs[unclosed_ch]}')",
                 evidence=line_content,
                 error_type="SyntaxError",
+                certain=False,
             )
         ]
 
@@ -266,7 +267,8 @@ def _check_delimiters(content: str, filename: str) -> list[SyntaxIssue]:
 
 def check_syntax_for_file(content: str, filename: str) -> list[SyntaxIssue]:
     """Dispatch syntax check based on file extension."""
-    if not content or not content.strip():
+    content = content.removeprefix("\ufeff")  # the hidden mark of Windows editors is no error
+    if not content.strip():
         return []
 
     ext = Path(filename).suffix.lower()

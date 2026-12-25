@@ -2,6 +2,8 @@
 Unit tests for syntax error detection, validation, and domain ownership.
 """
 
+import shutil
+
 import pytest
 
 from app.context.diff_parser import parse_diff
@@ -121,3 +123,61 @@ def test_check_syntax_for_file_dispatcher():
     issues = check_syntax_for_file(bad_code, "my_file.py")
     assert len(issues) == 1
     assert "SyntaxError" in issues[0].message
+
+
+# ─── Right code that was called broken ───
+
+
+def _certain(content: str, name: str) -> list[int]:
+    return [i.line for i in check_syntax_for_file(content, name) if i.certain]
+
+
+COMMENTS = '{\n  // targets\n  "a": "http://x.test/*", /* two\n  lines */\n  "b": [1, 2,],\n}\n'
+
+
+@pytest.mark.parametrize("name", ["tsconfig.json", "web/tsconfig.app.json", "jsconfig.json", ".eslintrc.json", ".vscode/settings.json", ".devcontainer/devcontainer.json"])
+def test_config_files_may_have_comments(name):
+    """tsconfig.json got a CRITICAL "syntax error" in every TypeScript project."""
+    assert check_syntax_for_file(COMMENTS, name) == []
+    assert _certain('{\n  // ok\n  "a": 1\n  "b": 2\n}\n', name) == [4]
+
+
+def test_comments_in_other_json_files():
+    assert _certain(COMMENTS, "package.json") == [2]
+    [hint] = check_syntax_for_file(COMMENTS, "data/items.json")
+    assert not hint.certain
+    assert _certain('{"a": 1,, }', "data/items.json") == [1]
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+
+
+@needs_node
+@pytest.mark.parametrize("code", [
+    "import React from 'react';\nexport default function App() {\n  return <div className=\"a\">Hi</div>;\n}\n",
+    "const App = () => <p>it's</p>;\nmodule.exports = App;\n",
+    "// @flow\ntype A = { a: number };\nconst x: A = { a: 1 };\n",
+    "const data = await fetch('/x');\n",           # a module only by its package.json
+    "var a = 010;\nwith (Math) { a = floor(1.5) }\n",  # allowed outside of modules
+    "/* a note about the\n   import of files */\nvar b = 010;\n",
+])
+def test_right_javascript_is_not_called_broken(code):
+    assert _certain(code, "src/App.js") == []
+
+
+@needs_node
+@pytest.mark.parametrize("code, line", [
+    ("const a = 1;\nfunction f( {\n", 3), ("import a from 'a';\nconst b = ;\n", 2), ("export const a = 1;\nfoo(]);\n", 2),
+])
+def test_broken_javascript_is_still_found(code, line):
+    assert _certain(code, "src/a.js") and abs(_certain(code, "src/a.js")[0] - line) <= 1
+
+
+def test_the_hidden_mark_of_windows_editors_is_no_error():
+    assert check_syntax_for_file("\ufeffimport os\n", "a.py") == []
+    assert check_syntax_for_file('\ufeff{"a": 1}', "a.json") == []
+
+
+def test_counting_brackets_is_only_a_hint():
+    [issue] = check_syntax_for_file("const x = foo(1;\n", "a.ts")
+    assert not issue.certain
