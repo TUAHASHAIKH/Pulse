@@ -3,7 +3,7 @@ import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ensureVenv, findPython, installDeps } from "../src/utils/python.js";
-import { newFolder, write } from "./helpers.js";
+import { git, repository, write } from "./helpers.js";
 
 test("Python is found with its version", async () => {
   assert.match((await findPython()).version, /^3\.1[1-9]\.\d+$/);
@@ -11,9 +11,11 @@ test("Python is found with its version", async () => {
 
 test("the Python environment repairs itself", async () => {
   // one environment for all of it: making one takes a while
-  const project = newFolder();
-  write(project, { "requirements.txt": "# one\n", ".pulse/.venv/pyvenv.cfg": "home = /gone\n" }); // interrupted, or its Python is gone
+  const project = repository({ "requirements.txt": "# one\n" });
+  write(project, { ".pulse/.venv/pyvenv.cfg": "home = /gone\n" }); // interrupted, or its Python is gone
   const venv = await ensureVenv(project);
+  write(project, { ".pulse/incidents/crash.json": "{}" });
+  assert.equal(git(project, "status", "--porcelain"), ""); // also without `pulse init`, a saved crash log does not get into git
   const said: string[] = [];
   assert.equal(await installDeps(venv, join(project, "requirements.txt"), (text) => said.push(text)), true);
   assert.equal(await installDeps(venv, join(project, "requirements.txt"), (text) => said.push(text)), false);

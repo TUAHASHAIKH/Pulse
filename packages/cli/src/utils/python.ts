@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -51,7 +51,12 @@ export function getVenvPython(venvPath: string): string {
  * came from is gone.
  */
 export async function ensureVenv(projectRoot: string): Promise<string> {
-  const venvPath = join(projectRoot, ".pulse", ".venv");
+  const pulseDir = join(projectRoot, ".pulse");
+  await mkdir(pulseDir, { recursive: true });
+  // Saved reviews and crash logs must not get into git, also when `pulse init` was never run
+  await writeFile(join(pulseDir, ".gitignore"), "*\n", { flag: "wx" }).catch(() => {}); // there already
+
+  const venvPath = join(pulseDir, ".venv");
   if (existsSync(getVenvPython(venvPath))) {
     try {
       await run(getVenvPython(venvPath), ["-c", "import pip"], { windowsHide: true });
@@ -61,7 +66,6 @@ export async function ensureVenv(projectRoot: string): Promise<string> {
     }
   }
   const { command, args } = await findPython();
-  await mkdir(dirname(venvPath), { recursive: true });
   await run(command, [...args, "-m", "venv", "--clear", venvPath], { windowsHide: true });
   return venvPath;
 }
