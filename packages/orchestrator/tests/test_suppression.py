@@ -80,3 +80,12 @@ def test_pulseignore_written_by_windows_tools(tmp_path, encoding):
     """`echo dist/ > .pulseignore` in Windows PowerShell writes UTF-16; the whole review failed on it."""
     (tmp_path / ".pulseignore").write_bytes("dist/\n# comment\nsecret.py\n".encode(encoding))
     assert load_pulseignore(str(tmp_path)) == ["dist/", "secret.py"]
+
+
+@pytest.mark.parametrize("path, pattern", [
+    (".env", ".env"), ("config/.env", ".env"), (".env.local", ".env*"), (".github/workflows/ci.yml", ".github/"), ("./src/a.py", "src/*.py"),
+])
+def test_names_that_start_with_a_dot_can_be_ignored(path, pattern):
+    """The dot was cut off, so an ignored .env was still sent to the AI."""
+    assert is_ignored_path(path, [pattern])
+    assert not is_ignored_path("src/env.py", [".env"])

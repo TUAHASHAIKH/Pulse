@@ -75,7 +75,7 @@ def load_pulseignore(project_root: Optional[str]) -> list[str]:
 
 
 def is_ignored_path(rel_path: str, patterns: list[str]) -> bool:
-    path = rel_path.replace("\\", "/").lstrip("./")
+    path = rel_path.replace("\\", "/").removeprefix("./")
     parts = path.split("/")
     for pat in patterns:
         anchored = pat.startswith("/")
