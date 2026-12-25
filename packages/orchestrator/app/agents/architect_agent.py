@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List
 
+from app.context.diff_parser import NOISE_NAMES
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.agent.architect")
@@ -16,10 +17,6 @@ logger = setup_logger("pulse.agent.architect")
 DOC_EXTENSIONS = {".md", ".markdown", ".txt", ".rst"}
 CONFIG_EXTENSIONS = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"}
 ASSET_EXTENSIONS = {".css", ".scss", ".sass", ".less", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2"}
-LOCKFILES = {
-    "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
-    "poetry.lock", "Cargo.lock", "go.sum",
-}
 TEST_PATTERNS = (".test.", ".spec.", "_test.", "test_", "/tests/", "/__tests__/")
 SENSITIVE_PATTERNS = (".env", "secret", "credential", "auth", "login", "password", "token")
 
@@ -62,11 +59,11 @@ async def plan_review(diff: str, changed_files: List[str]) -> List[str]:
         ext = _ext(path)
         base = _basename(path)
 
-        if base in LOCKFILES:
+        if base in NOISE_NAMES:
             kinds.add("lock")
         if ext in DOC_EXTENSIONS:
             kinds.add("doc")
-        if ext in CONFIG_EXTENSIONS and base not in LOCKFILES:
+        if ext in CONFIG_EXTENSIONS and base not in NOISE_NAMES:
             kinds.add("config")
         if ext in ASSET_EXTENSIONS:
             kinds.add("asset")

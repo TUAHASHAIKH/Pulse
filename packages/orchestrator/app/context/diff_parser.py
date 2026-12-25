@@ -6,21 +6,18 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
-NOISE_PATTERNS = (
-    ".gitignore",
-    ".antigravityignore",
-    ".gitattributes",
-    "package-lock.json",
-    "yarn.lock",
-    "pnpm-lock.yaml",
-    "poetry.lock",
-    "Cargo.lock",
-    ".pulse/",
-)
+# Written by tools, not by people. Whole names: src/yarn.lock.parser.ts is code.
+NOISE_NAMES = frozenset({
+    ".gitignore", ".antigravityignore", ".gitattributes",
+    "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
+    "poetry.lock", "uv.lock", "pdm.lock", "pipfile.lock",
+    "cargo.lock", "composer.lock", "gemfile.lock", "go.sum",
+})
 
-HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13}
 
 
 @dataclass
@@ -127,8 +124,70 @@ class ParsedDiff:
         return parsed
 
 
-def _is_noise_file(path: str) -> bool:
-    return any(pattern in path for pattern in NOISE_PATTERNS)
+def is_noise(path: str) -> bool:
+    """Lock files and the like: long, and nobody edits them by hand."""
+    return path.rsplit("/", 1)[-1].lower() in NOISE_NAMES or path.startswith(".pulse/") or "/.pulse/" in path
+
+
+def _unquote(name: str) -> str:
+    """git puts a name with unusual characters in quotes: "caf\\303\\251.py"."""
+    if len(name) < 2 or name[0] != '"' or name[-1] != '"':
+        return name
+
+    def char(m: re.Match[bytes]) -> bytes:
+        text = m[1].decode()
+        return bytes([int(text, 8) if text.isdigit() else _ESCAPES.get(text, ord(text))])
+
+    return re.sub(rb'\\([0-7]{3}|[abtnvfr"\\])', char, name[1:-1].encode()).decode("utf-8", errors="replace")
+
+
+def path_in_header(line: str) -> Optional[str]:
+    """The name after the change, from a line like: diff --git a/old.py b/new.py"""
+    names = line.removeprefix("diff --git ").rstrip("\r\n")
+    if names.endswith('"'):
+        start = names.rfind(' "b/')
+        return _unquote(names[start + 1:])[2:] if start >= 0 else None
+    half = len(names) // 2
+    if names[half:half + 1] == " " and names[2:half] == names[half + 3:]:
+        return names[half + 3:]  # the same name twice, whatever is in it
+    _, found, new = names.rpartition(" b/")
+    return new if found else None
+
+
+def is_whole_files(diff: str) -> bool:
+    """A full audit sends "## File: name" blocks instead of a diff."""
+    return diff.lstrip().startswith("## File:")
+
+
+def split_files(diff: str) -> list[tuple[Optional[str], str]]:
+    """(path, its part of the text) for every file. Text before the first file has no path."""
+    whole = is_whole_files(diff)
+    parts = []
+    for part in re.split(r"(?=^## File: )" if whole else r"(?=^diff --git )", diff, flags=re.MULTILINE):
+        first = part.partition("\n")[0]
+        if first.startswith("## File: ") and whole:
+            parts.append((first.removeprefix("## File: ").strip(), part))
+        elif first.startswith("diff --git "):
+            parts.append((path_in_header(first), part))
+        elif part.strip():
+            parts.append((None, part))
+    return parts
+
+
+def drop_files(
+    diff: str, changed_files: list[str], unwanted: Callable[[str], bool]
+) -> tuple[str, list[str], list[str]]:
+    """(diff, files, removed names) without the files nobody wants reviewed."""
+    parts = split_files(diff)
+    removed = list(dict.fromkeys(f for f in [*(path for path, _ in parts if path), *changed_files] if unwanted(f)))
+    if not removed:
+        return diff, changed_files, []
+    kept = [text for path, text in parts if path not in removed]
+    if is_whole_files(diff):
+        text = "\n\n".join(t.strip() for t in kept)
+    else:
+        text = "".join(t if t.endswith("\n") else t + "\n" for t in kept)
+    return text, [f for f in changed_files if f not in removed], removed
 
 
 def _normalize_path(raw: str) -> str:
@@ -138,81 +197,85 @@ def _normalize_path(raw: str) -> str:
     return path.replace("\\", "/")
 
 
+def _parse_whole_files(diff: str) -> ParsedDiff:
+    parsed = ParsedDiff(full_file=True)
+    for path, part in split_files(diff):
+        if not path or is_noise(path):
+            continue
+        rows = part.strip().split("\n")[1:]
+        if rows and rows[0].startswith("```"):  # the fence is not a line of the file
+            rows = rows[1:-1] if rows[-1].strip() == "```" else rows[1:]
+        if rows and not rows[-1]:
+            rows.pop()
+        parsed.files.append(path)
+        parsed.hunks_by_file.setdefault(path, [])
+        parsed.added_lines[path] = [(number, row.removesuffix("\r")) for number, row in enumerate(rows, start=1)]
+    return parsed
+
+
 def parse_diff(diff: str) -> ParsedDiff:
     """Parse a unified diff into structured hunks."""
-    parsed = ParsedDiff()
     if not diff or not diff.strip():
-        return parsed
+        return ParsedDiff()
+    if is_whole_files(diff):
+        return _parse_whole_files(diff)
 
-    if diff.lstrip().startswith("## File:"):
-        parsed.full_file = True
-        for block in re.split(r"(?=^## File: )", diff, flags=re.MULTILINE):
-            block = block.strip()
-            if not block.startswith("## File:"):
-                continue
-            first_line, _, rest = block.partition("\n")
-            file_path = first_line.replace("## File:", "").strip()
-            if _is_noise_file(file_path):
-                continue
-            parsed.files.append(file_path)
-            parsed.hunks_by_file.setdefault(file_path, [])
-            parsed.added_lines.setdefault(file_path, [])
-            for idx, line in enumerate(rest.splitlines(), start=1):
-                parsed.added_lines[file_path].append((idx, line))
-        return parsed
+    parsed = ParsedDiff()
+    by_git = re.search(r"^diff --git ", diff, re.MULTILINE) is not None
+    file: Optional[str] = None
+    hunk: Optional[DiffHunk] = None
+    old_left = new_left = number = 0  # lines the hunk still has, by its own header
+    before = ""
 
-    current_file: Optional[str] = None
-    current_hunk: Optional[DiffHunk] = None
-    new_line_num = 0
+    def begin(path: Optional[str]) -> Optional[str]:
+        if not path or is_noise(path):
+            return None
+        if path not in parsed.hunks_by_file:
+            parsed.files.append(path)
+            parsed.hunks_by_file[path] = []
+            parsed.added_lines[path] = []
+        return path
 
-    for line in diff.splitlines():
+    for line in diff.split("\n"):  # splitlines() would also split at a form feed inside a line
+        line = line.removesuffix("\r")
         if line.startswith("diff --git "):
-            match = re.match(r"diff --git a/(.+?) b/(.+)", line)
-            if match:
-                current_file = _normalize_path(match.group(2))
-                if _is_noise_file(current_file):
-                    current_file = None
-                    current_hunk = None
-                    continue
-                if current_file not in parsed.files:
-                    parsed.files.append(current_file)
-                parsed.hunks_by_file.setdefault(current_file, [])
-                parsed.added_lines.setdefault(current_file, [])
+            file, hunk = begin(path_in_header(line)), None
             continue
-
-        if not current_file:
+        numbers = HUNK_HEADER.match(line)
+        if numbers:
+            number = int(numbers[3])
+            old_left, new_left = (int(n) if n else 1 for n in (numbers[2], numbers[4]))
+            hunk = DiffHunk(file=file, old_start=int(numbers[1]), new_start=number, new_line_count=0) if file else None
+            if hunk:
+                parsed.hunks_by_file[file].append(hunk)
             continue
-
-        hunk_match = HUNK_HEADER.match(line)
-        if hunk_match:
-            current_hunk = DiffHunk(
-                file=current_file,
-                old_start=int(hunk_match.group(1)),
-                new_start=int(hunk_match.group(2)),
-                new_line_count=0,
-            )
-            parsed.hunks_by_file[current_file].append(current_hunk)
-            new_line_num = current_hunk.new_start
+        inside = old_left > 0 or new_left > 0
+        if not by_git and not (hunk and inside) and line.startswith(("--- ", "+++ ")):
+            name = _normalize_path(_unquote(line[4:].split("\t")[0].strip()))
+            if line[0] == "-":
+                before = name
+            else:
+                file = begin(before if name == "/dev/null" else name)
+            hunk = None
             continue
-
-        if current_hunk is None:
+        if hunk is None:
             continue
-
-        current_hunk.lines.append(line)
-        if line.startswith("+") and not line.startswith("+++"):
-            content = line[1:]
-            parsed.added_lines[current_file].append((new_line_num, content))
-            current_hunk.new_line_count += 1
-            new_line_num += 1
-        elif line.startswith("-") and not line.startswith("---"):
-            pass
-        elif line.startswith(" ") or line == "":
-            # Context lines exist in the new file too: count them, otherwise the
-            # hunk's new-side range ends early and findings on the last added
-            # lines of an edited file fall outside it.
-            current_hunk.new_line_count += 1
-            new_line_num += 1
-
+        # an added "++ x" looks like "+++ x": inside a hunk only the first sign counts
+        if line.startswith("+"):
+            parsed.added_lines[file].append((number, line[1:]))
+            new_left -= 1
+        elif line.startswith("-"):
+            old_left -= 1
+        elif line.startswith(" ") or (not line and inside):
+            old_left -= 1
+            new_left -= 1
+        elif not line:
+            continue
+        hunk.lines.append(line)
+        if line[:1] in ("+", " ", ""):
+            # context lines exist in the new file too: without them the hunk's range ends early
+            hunk.new_line_count += 1
+            number += 1
     return parsed
 
 
@@ -237,7 +300,7 @@ def content_matches_diff(content: str, added: list[tuple[int, str]]) -> bool:
     """
     if not added:
         return True
-    lines = content.splitlines()
+    lines = content.split("\n")
     for num, text in added:
         if num < 1 or num > len(lines) or lines[num - 1].rstrip() != text.rstrip():
             return False

@@ -5,7 +5,9 @@ Regression tests for ParsedDiff:
   - agent-reported basenames resolve to the real diff path
 """
 
-from app.context.diff_parser import ParsedDiff, parse_diff
+import pytest
+
+from app.context.diff_parser import ParsedDiff, drop_files, parse_diff, path_in_header
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.validation.finding_validator import validate_agent_results
 
@@ -80,3 +82,66 @@ def test_full_audit_finding_survives_validation():
     )
     validated = validate_agent_results([result], FULL_PAYLOAD, parsed, ["src/auth/login.py"])
     assert len(validated[0].findings) == 1
+
+
+def _diff(name: str, *lines: str, header: str = "") -> str:
+    old = sum(1 for l in lines if l[:1] != "+")
+    new = sum(1 for l in lines if l[:1] != "-")
+    head = header or f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}"
+    return "\n".join([head, f"@@ -1,{old} +1,{new} @@", *lines]) + "\n"
+
+
+def test_full_audit_lines_have_their_real_numbers():
+    """The ``` before the file was counted as its first line, so pulse-ignore comments did not work."""
+    assert parse_diff(FULL_PAYLOAD).added_lines["src/auth/login.py"][0] == (1, "import os")
+    assert len(parse_diff("## File: a.py\n```\nx = 1\n\n```\n\n## File: b.py\n```\ny = 1\n```").added_lines["a.py"]) == 1
+
+
+def test_names_with_other_letters_and_spaces():
+    quoted = 'diff --git "a/src/caf\\303\\251.py" "b/src/caf\\303\\251.py"\n--- "a/src/caf\\303\\251.py"\n+++ "b/src/caf\\303\\251.py"'
+    assert parse_diff(_diff("", " x", "+y", header=quoted)).added_lines == {"src/café.py": [(2, "y")]}
+    assert path_in_header('diff --git "a/tab\\there" "b/tab\\there"') == "tab\there"
+    assert path_in_header("diff --git a/lib b/x.py b/lib b/x.py") == "lib b/x.py"
+    assert path_in_header("diff --git a/old name.py b/new.py") == "new.py"
+
+
+def test_added_and_removed_lines_that_look_like_headers():
+    """"++ x" was dropped, and every later line had the wrong number."""
+    parsed = parse_diff(_diff("a.sql", " a", "--- old comment", "+++ i", "+z"))
+    assert parsed.added_lines["a.sql"] == [(2, "++ i"), (3, "z")]
+
+
+def test_the_next_file_ends_the_hunk():
+    text = _diff("a.py", " x", "+y") + "diff --git a/b.sh b/b.sh\nold mode 100644\nnew mode 100755\n" + _diff("c.py", " x", "+z")
+    parsed = parse_diff(text)
+    assert parsed.files == ["a.py", "b.sh", "c.py"] and parsed.hunks_by_file["b.sh"] == []
+    assert parsed.hunks_by_file["a.py"][0].lines == [" x", "+y"]
+
+
+def test_a_form_feed_in_a_line_does_not_shift_the_numbers():
+    parsed = parse_diff(_diff("a.py", " x", "+y = '\x0c'", "+z"))
+    assert parsed.added_lines["a.py"] == [(2, "y = '\x0c'"), (3, "z")]
+
+
+def test_a_diff_that_git_did_not_make():
+    text = "--- a/x.py\n+++ b/x.py\n@@ -1 +1,2 @@\n a\n+b\n--- /dev/null\n+++ b/n.py\n@@ -0,0 +1 @@\n+c\n--- a/gone.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-d\n"
+    parsed = parse_diff(text)
+    assert parsed.added_lines == {"x.py": [(2, "b")], "n.py": [(1, "c")], "gone.py": []}
+
+
+@pytest.mark.parametrize("name, noise", [
+    ("package-lock.json", True), ("web/yarn.lock", True), ("Cargo.lock", True), ("api/uv.lock", True), ("Gemfile.lock", True),
+    ("composer.lock", True), (".pulse/config.json", True), ("src/yarn.lock.parser.ts", False), ("my.gitignore.py", False), ("src/lock.py", False),
+])
+def test_lock_files_by_their_whole_name(name, noise):
+    assert (parse_diff(_diff(name, " x", "+y")).files == []) is noise
+
+
+def test_drop_files_from_both_kinds_of_text():
+    unwanted = lambda f: f.startswith("b")
+    text, files, removed = drop_files(_diff("a.py", "+x") + _diff("b.py", "+y"), ["a.py", "b.py", "bin.png"], unwanted)
+    assert text == _diff("a.py", "+x") and files == ["a.py"] and removed == ["b.py", "bin.png"]
+    text, files, removed = drop_files("## File: a.py\n```\nx\n```\n\n## File: b.py\n```\ny\n```", ["a.py", "b.py"], unwanted)
+    assert text == "## File: a.py\n```\nx\n```" and files == ["a.py"] and removed == ["b.py"]
+    untouched = _diff("a.py", "+x")
+    assert drop_files(untouched, ["a.py"], unwanted) == (untouched, ["a.py"], [])
