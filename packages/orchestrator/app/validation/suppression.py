@@ -32,7 +32,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
-from app.context.diff_parser import ParsedDiff
+from app.context.diff_parser import ParsedDiff, drop_files
 from app.models.agent_models import AgentResult, Finding
 from app.utils.files import read_text
 from app.utils.logger import setup_logger
@@ -97,31 +97,7 @@ def filter_ignored_files(
     """Drop ignored files from a unified diff / full-file payload and the file list."""
     if not patterns:
         return diff, changed_files, []
-    removed: list[str] = []
-    kept_sections: list[str] = []
-
-    full_file = diff.lstrip().startswith("## File:")
-    splitter = r"(?=^## File: )" if full_file else r"(?=^diff --git )"
-    for section in re.split(splitter, diff, flags=re.MULTILINE):
-        if not section.strip():
-            continue
-        if full_file:
-            m = re.match(r"## File: (.+)", section)
-        else:
-            m = re.match(r"diff --git a/.+? b/(.+)", section)
-        path = m.group(1).strip() if m else None
-        if path and is_ignored_path(path, patterns):
-            removed.append(path)
-            continue
-        kept_sections.append(section)
-
-    files = [f for f in changed_files if not is_ignored_path(f, patterns)]
-    removed += [f for f in changed_files if f not in files and f not in removed]
-    if full_file:
-        new_diff = "\n\n".join(s.strip() for s in kept_sections)
-    else:
-        new_diff = "".join(s if s.endswith("\n") else s + "\n" for s in kept_sections)
-    return new_diff, files, removed
+    return drop_files(diff, changed_files, lambda path: is_ignored_path(path, patterns))
 
 
 # ─── Inline comments ───

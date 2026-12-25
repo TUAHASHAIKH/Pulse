@@ -20,7 +20,7 @@ from app.agents.dedup import deduplicate_findings
 from app.agents.repair_runner import run_repair
 from app.agents.repair_planner import plan_repairs
 from app.context.context_builder import build_review_context
-from app.context.diff_parser import ParsedDiff
+from app.context.diff_parser import ParsedDiff, drop_files, is_noise
 from app.config import get_project_root
 from app.models.agent_models import RepairResult, RepairStatus, Severity
 from app.settings_store import get_setting
@@ -43,12 +43,12 @@ async def prepare_context_node(state: ReviewState):
     changed_files = list(state.get("changed_files") or [])
     project_root = state.get("project_root") or get_project_root() or str(Path.cwd())
 
-    # .pulseignore: drop ignored files before anything is analysed or sent to an LLM
-    ignore_patterns = load_pulseignore(project_root)
-    if ignore_patterns:
-        diff, changed_files, ignored = filter_ignored_files(diff, changed_files, ignore_patterns)
-        if ignored:
-            logger.info(f".pulseignore: skipped {len(ignored)} file(s): {', '.join(ignored[:10])}")
+    # before anything is analysed or sent to an LLM: lock files can be many times longer than the code
+    diff, changed_files, skipped = drop_files(diff, changed_files, is_noise)
+    diff, changed_files, ignored = filter_ignored_files(diff, changed_files, load_pulseignore(project_root))
+    for why, files in (("Lock files and the like", skipped), (".pulseignore", ignored)):
+        if files:
+            logger.info(f"{why}: skipped {len(files)} file(s): {', '.join(files[:10])}")
 
     # Pull requests are read from their own code. The static tools below still get
     # project_root: a pull request's code must never be able to run on this machine.

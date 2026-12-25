@@ -5,8 +5,11 @@ Regression tests for ParsedDiff:
   - agent-reported basenames resolve to the real diff path
 """
 
+import asyncio
+
 import pytest
 
+from app.graph import builder
 from app.context.diff_parser import ParsedDiff, drop_files, parse_diff, path_in_header
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.validation.finding_validator import validate_agent_results
@@ -145,3 +148,14 @@ def test_drop_files_from_both_kinds_of_text():
     assert text == "## File: a.py\n```\nx\n```" and files == ["a.py"] and removed == ["b.py"]
     untouched = _diff("a.py", "+x")
     assert drop_files(untouched, ["a.py"], unwanted) == (untouched, ["a.py"], [])
+
+
+def test_lock_files_never_reach_the_ai(monkeypatch, tmp_path):
+    """A pull request's package-lock.json was sent along: thousands of lines, for nothing."""
+    async def quiet(*_):
+        pass
+
+    monkeypatch.setattr(builder, "emit_event", quiet)
+    diff = _diff("package-lock.json", " x", "+lock") + _diff("a.py", " x", "+y = 1")
+    out = asyncio.run(builder.prepare_context_node({"diff": diff, "changed_files": ["package-lock.json", "a.py"], "project_root": str(tmp_path)}))
+    assert "+lock" not in out["diff"] and "+y = 1" in out["diff"] and out["changed_files"] == ["a.py"]
