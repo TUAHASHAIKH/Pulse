@@ -32,6 +32,9 @@ router = APIRouter(prefix="/webhook", tags=["Webhooks"])
 # PR actions we care about — ignore everything else
 RELEVANT_PR_ACTIONS = {"opened", "synchronize"}
 
+# Python may drop a running task that nobody holds on to, in the middle of a review
+_background: set[asyncio.Task] = set()
+
 
 @router.post("/github")
 async def handle_github_webhook(request: Request):
@@ -136,9 +139,11 @@ async def _handle_pull_request(payload: dict):
     )
 
     # Run review in the background — don't block the webhook response
-    asyncio.create_task(
+    task = asyncio.create_task(
         _run_review_safe(review_request, pr_number, repo_name)
     )
+    _background.add(task)
+    task.add_done_callback(_background.discard)
 
     logger.info(f"📡 Review triggered for PR #{pr_number} (running in background)")
 
