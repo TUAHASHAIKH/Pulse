@@ -42,9 +42,22 @@ export interface Review {
   };
 }
 
+/** The reason in an answer that is an error. FastAPI puts it in `detail`: a text, or a list of wrong fields. */
+function reason(status: number, text: string): string {
+  let detail: unknown = text;
+  try {
+    detail = JSON.parse(text).detail;
+  } catch {
+    // not JSON: the text itself
+  }
+  if (Array.isArray(detail)) detail = detail.map((field) => field?.msg).join("; ");
+  return `Pulse answered with HTTP ${status}${detail ? `: ${String(detail).slice(0, 300)}` : ""}`;
+}
+
 /**
  * Sends JSON and waits for the answer, however long it takes: `fetch` gives up
- * after 5 minutes, and a review with repairs can take longer.
+ * after 5 minutes, and a review with repairs can take longer. Any answer but a
+ * good one is an error, so it can't be mistaken for a review without findings.
  */
 export function postJson<T>(url: string, body: unknown): Promise<T> {
   const data = JSON.stringify(body);
@@ -57,8 +70,11 @@ export function postJson<T>(url: string, body: unknown): Promise<T> {
       res.on("data", (part: Buffer) => parts.push(part));
       res.on("error", reject);
       res.on("end", () => {
+        const text = Buffer.concat(parts).toString("utf-8");
+        const status = res.statusCode ?? 0;
         try {
-          resolve(JSON.parse(Buffer.concat(parts).toString("utf-8")) as T);
+          if (status < 200 || status >= 300) throw new Error(reason(status, text));
+          resolve(JSON.parse(text) as T);
         } catch (err) {
           reject(err);
         }

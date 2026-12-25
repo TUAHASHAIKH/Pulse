@@ -78,8 +78,8 @@ export async function ciReviewCommand(options: CiOptions): Promise<void> {
       await writeFile(options.json, JSON.stringify(data, null, 2), "utf-8");
       log(`JSON written to ${options.json}`);
     }
-    if (data.status === "error") {
-      log(`Review failed: ${data.message}`);
+    if (data.status !== "completed") {
+      log(data.status === "cancelled" ? "Review cancelled from the dashboard — exit 2" : `Review failed: ${data.message}`);
       return;
     }
 
