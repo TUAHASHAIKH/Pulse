@@ -49,6 +49,7 @@ from app import history_store
 from app.heal import incident_log
 from app.agents import fix_applicator
 from app import settings_store, state_tracker
+from app.utils.files import write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.main")
@@ -607,8 +608,7 @@ async def report_false_positive(payload: dict):
 
     records.append(entry)
     try:
-        feedback_path.parent.mkdir(parents=True, exist_ok=True)
-        feedback_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+        write_atomic(feedback_path, json.dumps(records, indent=2))
         return {"success": True, "message": "False positive recorded"}
     except OSError as e:
         return {"success": False, "message": str(e)}

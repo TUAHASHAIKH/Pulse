@@ -14,11 +14,11 @@ For a production system, this would be a proper database.
 """
 
 import json
-import os
 from pathlib import Path
 from typing import Any, Optional
 
 from app.config import get_project_root
+from app.utils.files import write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.settings")
@@ -87,11 +87,7 @@ def save_settings(settings: dict) -> bool:
     settings_path = _get_settings_path()
 
     try:
-        settings_path.parent.mkdir(parents=True, exist_ok=True)
-
-        with open(settings_path, "w", encoding="utf-8") as f:
-            json.dump(settings, f, indent=2)
-
+        write_atomic(settings_path, json.dumps(settings, indent=2))
         logger.info(f"Settings saved to {settings_path}")
         return True
 

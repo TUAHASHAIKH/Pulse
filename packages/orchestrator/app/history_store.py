@@ -15,12 +15,12 @@ and secrets are removed from the diff, findings and patches first
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from app.utils.files import write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.history")
@@ -57,10 +57,7 @@ def _write(path: Path, record: dict) -> bool:
         logger.warning(f"Could not clean review history, not saving it: {type(e).__name__}")
         return False
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+        write_atomic(path, json.dumps(record, ensure_ascii=False))
         return True
     except OSError as e:
         logger.warning(f"Could not save review history: {e}")

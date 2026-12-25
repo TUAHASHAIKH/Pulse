@@ -18,6 +18,7 @@ from app.sandbox.docker_runner import docker_runner
 from app.sandbox.test_plan import plan_tests
 from app.sandbox.test_verdict import shows
 from app.sentinel.models import Incident
+from app.utils.files import write_atomic
 from app.validation.secret_scrub import is_scrubbed, scrub_log
 
 
@@ -123,7 +124,7 @@ def _save(project: Path, repair: Repair) -> None:
     path = _repair_file(project, repair.incident)
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {k: scrub_log(v) if isinstance(v, str) else v for k, v in repair.model_dump().items()}
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_atomic(path, json.dumps(record, ensure_ascii=False, indent=2))
 
 
 def _commit_message(incident: Incident, result: RepairResult, reproduced: bool, test: Optional[CrashTest]) -> str:

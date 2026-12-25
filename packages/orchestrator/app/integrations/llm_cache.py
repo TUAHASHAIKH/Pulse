@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from app.utils.files import write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.llm.cache")
@@ -77,10 +78,7 @@ def put(key: str, data: dict[str, Any]) -> None:
     if not path:
         return
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+        write_atomic(path, json.dumps(data, ensure_ascii=False))
     except OSError as e:
         logger.debug(f"Could not write LLM cache entry: {e}")
 

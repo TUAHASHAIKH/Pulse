@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from app.sentinel.store import Store
 from app.utils.files import load_json, read_text, write_atomic
 
 
@@ -59,3 +60,14 @@ def test_waits_until_a_reader_is_done(tmp_path):
     threading.Timer(0.2, reader.close).start()
     write_atomic(path, "new")
     assert path.read_text() == "new"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows locks files that are being read")
+def test_guard_goes_on_while_the_dashboard_reads_an_incident(tmp_path):
+    """The dashboard reads these files every few seconds; Guard stopped when both met."""
+    store = Store(tmp_path)
+    store.link_issue("one", "https://example.test/1")
+    reader = open(tmp_path / ".pulse" / "guard" / "issues.json")
+    threading.Timer(0.2, reader.close).start()
+    store.link_issue("two", "https://example.test/2")
+    assert set(store.issues()) == {"one", "two"}

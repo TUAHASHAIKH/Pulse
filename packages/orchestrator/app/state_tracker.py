@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.config import get_project_root
+from app.utils.files import write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.state")
@@ -212,9 +213,7 @@ def save_state(state: dict) -> bool:
     """Save scan state to .pulse/state.json."""
     state_path = _get_state_path()
     try:
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(state_path, "w", encoding="utf-8") as f:
-            json.dump(state, f, indent=2)
+        write_atomic(state_path, json.dumps(state, indent=2))
         logger.info(f"State saved to {state_path} ({len(state.get('files', {}))} files tracked)")
         return True
     except OSError as e:

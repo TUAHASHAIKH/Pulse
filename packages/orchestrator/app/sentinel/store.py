@@ -12,11 +12,11 @@ Secrets and email addresses are removed from logs before anything is written.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any, Optional
 
 from app.sentinel.models import Incident, Release
+from app.utils.files import write_atomic
 from app.validation.secret_scrub import scrub_log
 
 KEEP_RELEASES = 5
@@ -24,10 +24,7 @@ KEEP_BLAMED = 50
 
 
 def _write(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def _clean(value: Any) -> Any:
