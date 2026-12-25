@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { CheckCheck, FolderOpen, GitBranch, MessageSquare, RefreshCw, Wrench } from "lucide-react";
+import { OpenLastReview } from "../ui/OpenLastReview";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { Patch } from "../ui/Patch";
 import { send } from "../../lib/api";
@@ -21,7 +22,7 @@ const STATUS: Record<RepairResult["status"], { label: string; className: string 
   skipped: { label: "Skipped", className: ui.pill },
 };
 
-export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | null }) {
+export function RepairsView({ pulse, focus, onOpenReview }: { pulse: Pulse; focus: number | null; onOpenReview: (reviewId: string) => void }) {
   const { latestRepairs, currentReview, agentStates } = pulse;
   // page.tsx remounts this view (key) when `focus` changes
   const [selected, setSelected] = useState<number | null>(focus);
@@ -50,6 +51,7 @@ export function RepairsView({ pulse, focus }: { pulse: Pulse; focus: number | nu
             {running
               ? "Results appear here when the sandbox tests finish."
               : "Critical and warning findings above the repair confidence threshold are repaired automatically (Settings › Repairs)."}
+            <OpenLastReview pulse={pulse} onOpen={onOpenReview} />
           </EmptyState>
         </div>
       ) : (

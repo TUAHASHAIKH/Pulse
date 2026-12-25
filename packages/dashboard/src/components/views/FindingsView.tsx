@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Copy, Flag, ShieldCheck, Wrench } from "lucide-react";
+import { OpenLastReview } from "../ui/OpenLastReview";
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { send } from "../../lib/api";
 import { agentLabel, duration, sourceLabel, timeAgo } from "../../lib/format";
@@ -18,8 +19,10 @@ const SEV_RANK: Record<string, number> = { critical: 3, warning: 2, info: 1 };
 export function FindingsView({
   pulse,
   onOpenRepair,
+  onOpenReview,
 }: {
   pulse: Pulse;
+  onOpenReview: (reviewId: string) => void;
   onOpenRepair: (findingIndex: number) => void;
 }) {
   const { agentFindings, currentReview, suppressedCount, latestRepairs, repairsRunning } = pulse;
@@ -95,6 +98,7 @@ export function FindingsView({
               : currentReview?.isActive
               ? "Findings appear here when the agents finish."
               : "Run a review to see security, performance and code-quality findings for your changes."}
+            <OpenLastReview pulse={pulse} onOpen={onOpenReview} />
           </EmptyState>
         </div>
       </div>

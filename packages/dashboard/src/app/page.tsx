@@ -30,10 +30,10 @@ export default function Dashboard() {
   // Why a review request ended without running a review (nothing changed, error, ...)
   const [notice, setNotice] = useState<Notice | null>(null);
 
-  /** Show a review's findings: the one on screen, or load it from .pulse/history. */
+  /** Show a review's findings (or repairs): the one on screen, or load it from .pulse/history. */
   const openReview = useCallback(
-    async (reviewId: string) => {
-      if (reviewId === currentReview?.reviewId || (await loadSavedReview(reviewId))) setView("findings");
+    async (reviewId: string, page: ViewId = "findings") => {
+      if (reviewId === currentReview?.reviewId || (await loadSavedReview(reviewId))) setView(page);
       else setNotice({ tone: "crit", text: "This review could not be opened. Is Pulse still running, and its file still in .pulse/history?" });
     },
     [currentReview?.reviewId, loadSavedReview]
@@ -91,9 +91,10 @@ export default function Dashboard() {
               setRepairFocus(index);
               setView("repairs");
             }}
+            onOpenReview={openReview}
           />
         )}
-        {view === "repairs" && <RepairsView key={repairFocus ?? "all"} pulse={pulse} focus={repairFocus} />}
+        {view === "repairs" && <RepairsView key={repairFocus ?? "all"} pulse={pulse} focus={repairFocus} onOpenReview={(reviewId) => openReview(reviewId, "repairs")} />}
         {view === "incidents" && <IncidentsView />}
         {view === "settings" && <SettingsView isConnected={pulse.isConnected} />}
       </main>
