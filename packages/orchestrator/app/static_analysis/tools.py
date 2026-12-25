@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -34,11 +35,16 @@ PY_EXTS = {".py"}
 JS_EXTS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 
 
+# eslint.config.js is code of the reviewed project, so it must not get to see these
+KEYS = {"LLM_API_KEY", "GITHUB_TOKEN", "GITHUB_WEBHOOK_SECRET"}
+
+
 def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str] | None:
     try:
         return subprocess.run(
             cmd, cwd=str(cwd), capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=TOOL_TIMEOUT,
+            env={name: value for name, value in os.environ.items() if name.upper() not in KEYS},
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         logger.warning(f"{cmd[0:3]} failed to run: {e}")

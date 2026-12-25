@@ -271,3 +271,18 @@ def test_eslint_without_the_right_settings_reports_no_syntax_errors(tmp_path, me
     entry.write_text(f"console.log(JSON.stringify({json.dumps(report)}))")
     findings, ran = tools.run_eslint([file], tmp_path)
     assert ran and [f.auto_report for f in findings] == [True] * certain
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="needs Node")
+def test_code_in_the_project_never_sees_the_keys(tmp_path, monkeypatch):
+    """ESLint runs eslint.config.js, which belongs to the reviewed project. It could read the API key."""
+    for name in ("LLM_API_KEY", "GITHUB_TOKEN", "GITHUB_WEBHOOK_SECRET"):
+        monkeypatch.setenv(name, "test-value")
+    entry = tmp_path / "node_modules" / "eslint" / "bin" / "eslint.js"
+    entry.parent.mkdir(parents=True)
+    (tmp_path / "eslint.config.js").write_text("")
+    (tmp_path / "a.js").write_text("")
+    entry.write_text("console.log(JSON.stringify([{filePath: 'a.js', messages: Object.entries(process.env).map(([k, v]) => ({ruleId: 'x', message: k + '=' + v}))}]))")
+    findings, _ = tools.run_eslint([tmp_path / "a.js"], tmp_path)
+    seen = [f.message for f in findings]
+    assert any(m.upper().startswith("PATH=") for m in seen) and not any("test-value" in m for m in seen)
