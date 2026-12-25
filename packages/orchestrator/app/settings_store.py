@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.config import get_project_root
-from app.utils.files import write_atomic
+from app.utils.files import load_json, write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.settings")
@@ -43,6 +43,8 @@ DEFAULTS = {
     "static_analysis": True,        # run ruff / bandit / secrets / parsers / eslint
 }
 
+CHOICES = {"fix_delivery": ("ask", "local", "pr_comment", "branch")}
+
 
 def _get_settings_path() -> Path:
     """Get the path to the settings file."""
@@ -53,26 +55,31 @@ def _get_settings_path() -> Path:
     return Path.cwd() / ".pulse" / "settings.json"
 
 
+def is_valid(key: str, value: Any) -> bool:
+    """Can the code behind this setting use the value? Settings Pulse doesn't know are kept."""
+    if key not in DEFAULTS:
+        return True
+    if key in CHOICES:
+        return value in CHOICES[key]
+    if isinstance(DEFAULTS[key], bool):
+        return isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+
+
 def load_settings() -> dict:
     """
     Load settings from .pulse/settings.json.
 
-    Returns defaults merged with any saved values.
-    Missing keys get default values.
+    Returns defaults merged with the saved values. A value nobody can use
+    (edited by hand, for example "two") must not break a review: the default stays.
     """
-    settings = dict(DEFAULTS)
-    settings_path = _get_settings_path()
-
-    if settings_path.exists():
-        try:
-            with open(settings_path, "r", encoding="utf-8") as f:
-                saved = json.load(f)
-            settings.update(saved)
-            logger.debug(f"Settings loaded from {settings_path}")
-        except (json.JSONDecodeError, OSError) as e:
-            logger.warning(f"Failed to load settings from {settings_path}: {e}")
-
-    return settings
+    path = _get_settings_path()
+    saved = load_json(path)
+    if saved is None:
+        if path.exists():
+            logger.warning(f"{path} can't be read, so the default settings are used")
+        saved = {}
+    return {**DEFAULTS, **{key: value for key, value in saved.items() if is_valid(key, value)}}
 
 
 def save_settings(settings: dict) -> bool:

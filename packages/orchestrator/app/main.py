@@ -565,6 +565,9 @@ async def get_settings():
 @app.post("/api/settings", tags=["Settings"])
 async def update_settings(settings_data: dict):
     """Update user settings."""
+    wrong = [f"{key}: {value!r}" for key, value in settings_data.items() if not settings_store.is_valid(key, value)]
+    if wrong:
+        raise HTTPException(status_code=422, detail=f"Not a possible value: {', '.join(wrong)}")
     current = settings_store.load_settings()
     current.update(settings_data)
     success = settings_store.save_settings(current)
