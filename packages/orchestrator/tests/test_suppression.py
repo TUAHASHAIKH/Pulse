@@ -3,8 +3,11 @@
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 
+from app import settings_store
 from app.context.diff_parser import parse_diff
+from app.main import app
 from app.models.agent_models import AgentResult, Finding, Severity
 from app.validation.suppression import (
     apply_suppressions, filter_ignored_files, fingerprint, is_ignored_path, load_pulseignore,
@@ -104,3 +107,14 @@ def test_a_folder_covers_what_is_in_it(path, pattern):
 ])
 def test_other_files_are_still_reviewed(path, pattern):
     assert not is_ignored_path(path, [pattern])
+
+
+@pytest.mark.parametrize("content", ["{}", "null", "not json", "[]"])
+def test_a_damaged_feedback_file_does_not_stop_new_feedback(tmp_path, monkeypatch, content):
+    """A file that isn't a list made "false positive" fail with a server error."""
+    path = tmp_path / ".pulse" / "agent_feedback.json"
+    path.parent.mkdir()
+    path.write_text(content)
+    monkeypatch.setattr(settings_store, "get_project_root", lambda: str(tmp_path))
+    answer = TestClient(app).post("/api/feedback/false-positive", json={"file": "a.py", "category": "bug", "evidence": "x = 1"})
+    assert answer.json()["success"] and [r["file"] for r in json.loads(path.read_text())] == ["a.py"]

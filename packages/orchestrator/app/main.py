@@ -51,7 +51,7 @@ from app import history_store
 from app.heal import incident_log
 from app.agents import fix_applicator
 from app import settings_store
-from app.utils.files import write_atomic
+from app.utils.files import load_json, write_atomic
 from app.utils.logger import setup_logger
 
 logger = setup_logger("pulse.main")
@@ -434,14 +434,7 @@ async def report_false_positive(payload: dict):
         entry["fingerprint"] = fingerprint(entry["category"] or "", entry["file"] or "", entry["evidence"])
         entry["evidence"] = scrub_evidence(entry["category"] or "", entry["evidence"])
 
-    records: list = []
-    if feedback_path.exists():
-        try:
-            records = json.loads(feedback_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            records = []
-
-    records.append(entry)
+    records = [*(load_json(feedback_path, list) or []), entry]
     try:
         write_atomic(feedback_path, json.dumps(records, indent=2))
         return {"success": True, "message": "False positive recorded"}
