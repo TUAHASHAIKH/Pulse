@@ -15,7 +15,7 @@
  */
 
 import { execSync } from "node:child_process";
-import { cpSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,12 +42,23 @@ function run(cmd: string, cwd: string) {
 
 // ─── 1. Build the Dashboard (if needed) ───
 
-const standaloneDir = join(DASHBOARD_ROOT, ".next", "standalone");
-if (!existsSync(standaloneDir)) {
+/** When one of these files, or a file in these folders, was changed last. */
+function lastChange(...paths: string[]): number {
+  const times = paths.filter((path) => existsSync(path)).map((path) => statSync(path).isDirectory()
+    ? lastChange(...readdirSync(path).map((name) => join(path, name)))
+    : statSync(path).mtimeMs);
+  return Math.max(0, ...times);
+}
+
+const NOT_SOURCE = new Set(["node_modules", ".next", "out", "next-env.d.ts", "tsconfig.tsbuildinfo"]);
+const sources = readdirSync(DASHBOARD_ROOT).filter((name) => !NOT_SOURCE.has(name)).map((name) => join(DASHBOARD_ROOT, name));
+const built = existsSync(join(DASHBOARD_ROOT, ".next", "standalone")) ? lastChange(join(DASHBOARD_ROOT, ".next", "BUILD_ID")) : 0;
+
+if (lastChange(...sources) > built) {
   log("Building standalone dashboard...");
   run("npm run build", DASHBOARD_ROOT);
 } else {
-  log("Dashboard standalone build found — skipping rebuild");
+  log("The standalone dashboard is up to date — skipping rebuild");
 }
 
 // ─── 2. Copy Orchestrator Into CLI Package ───
