@@ -16,7 +16,7 @@ import time
 import httpx
 import pytest
 
-from app import settings_store
+from app import history_store, settings_store
 from app.agents import architect_agent, on_demand_repair, repair_runner, review_runner
 from app.agents.formatter import format_as_github_comment
 from app.graph import builder as graph_builder
@@ -261,6 +261,20 @@ def _record_events(monkeypatch):
 
     monkeypatch.setattr(review_runner, "emit_event", emit)
     return events
+
+
+def test_a_review_is_saved_before_the_dashboard_hears_about_it(monkeypatch):
+    """The dashboard then reads the list of reviews, and the new one could be missing."""
+    _fake_llm(monkeypatch)
+    listed = []
+
+    async def emit(name, data):
+        if name == "review_completed":
+            listed.extend(r["review_id"] for r in history_store.list_reviews())
+
+    monkeypatch.setattr(review_runner, "emit_event", emit)
+    r = asyncio.run(review_runner.run_review(ReviewRequest(diff=DIFF, source=ReviewSource.MANUAL)))
+    assert r.review_id in listed
 
 
 def test_unreachable_pull_request_is_announced_as_failed(monkeypatch):

@@ -1,24 +1,16 @@
 """
 Pulse Orchestrator — Review Runner
 
-Orchestrates a single review run. This is the glue between
-triggers (webhook, CLI, API) and agents.
+Runs one review. Every trigger ends here: a GitHub webhook, `pulse review`,
+the dashboard, and each batch of a full audit.
 
-Flow:
-  1. Accept a ReviewRequest (trigger-agnostic)
-  2. If source is GitHub PR and no diff provided → fetch from GitHub
-  3. Run the Security Agent on the diff
-  4. If source is GitHub PR → post findings as a PR comment
-  5. Emit Socket.io events at each step
-  6. Return the results (for API response / CLI output)
+  1. Get the diff (from GitHub, if the request only names a pull request)
+  2. Run the agents and the repairs (app.graph.builder)
+  3. Deliver the fixes, as the fix_delivery setting says
+  4. Post one comment, only for a review of a pull request
+  5. Save the review, then tell the dashboard and the caller
 
-In Phase 3, this becomes the LangGraph Architect Agent that
-fans out to multiple agents in parallel. For now, it's a simple
-sequential function that calls the Security Agent directly.
-
-Design decision: The runner posts a PR comment ONLY when the
-trigger was a GitHub PR. For CLI/manual reviews, results are
-returned to the caller without posting anywhere.
+Socket.io events are sent at each step.
 """
 
 import asyncio
@@ -142,7 +134,8 @@ async def run_review(request: ReviewRequest) -> ReviewAPIResponse:
     })
     # a full audit cancelled in a later batch keeps what the earlier ones found
     done = _earlier_batches(request, review_id) or {}
-    history_store.save_review(
+    await asyncio.to_thread(
+        history_store.save_review,
         review_id, status="cancelled", request=done.get("request", request),
         started_at=done.get("started_at", started_at),
         results=done.get("results", ()), repair_results=done.get("repair_results", ()),
@@ -314,32 +307,19 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
         except Exception as e:
             logger.error(f"Failed to post PR comment: {e}")
 
-    # ── Step 4: Emit completion event ──
+    # ── Step 4: Build the summary message ──
     total_findings = sum(len(r.findings) for r in results)
     total_repairs = sum(1 for r in repair_results if r.status.value == "succeeded")
-    await emit_event("review_completed", {
-        "review_id": review_id,
-        "source": request.source.value,
-        "total_findings": total_findings,
-        "total_repairs": total_repairs,
-        "posted_comment": posted_comment,
-        "results": [r.model_dump() for r in results],
-        "repair_results": [r.model_dump() for r in repair_results],
-    })
-
-    # ── Build summary message ──
-    finding_summary = f"{total_findings} total issue(s) found across {len(results)} agents"
+    message = f"{total_findings} total issue(s) found across {len(results)} agents"
     if total_repairs:
-        finding_summary += f", {total_repairs} fix(es) available"
+        message += f", {total_repairs} fix(es) available"
     if posted_comment:
-        message = f"{finding_summary}. Comment posted on PR."
-    else:
-        message = finding_summary
+        message += ". Comment posted on PR."
 
-    logger.info(f"Review {review_id} completed: {message}")
-
-    # Store results globally for fix application later. A later audit batch is
-    # added to the same record, which a running on-demand repair may also hold.
+    # ── Step 5: Store the review for fixes later on ──
+    # Before the event: the dashboard reads the saved reviews when it gets it.
+    # A later audit batch is added to the same record, which a running
+    # on-demand repair may also hold.
     if earlier:
         review = earlier
         review["results"] = review["results"] + results
@@ -359,10 +339,24 @@ async def _run_review(request: ReviewRequest, review_id: str, started_at: float)
         }
         saved_message = message
     _review_store[review_id] = review
-    history_store.save_review(
+    # in a thread: removing secrets from a large diff takes seconds
+    await asyncio.to_thread(
+        history_store.save_review,
         review_id, status="completed", request=review["request"], started_at=review["started_at"],
         results=review["results"], repair_results=review["repair_results"], message=saved_message,
     )
+
+    # ── Step 6: Emit completion event ──
+    await emit_event("review_completed", {
+        "review_id": review_id,
+        "source": request.source.value,
+        "total_findings": total_findings,
+        "total_repairs": total_repairs,
+        "posted_comment": posted_comment,
+        "results": [r.model_dump() for r in results],
+        "repair_results": [r.model_dump() for r in repair_results],
+    })
+    logger.info(f"Review {review_id} completed: {message}")
 
     return ReviewAPIResponse(
         status="completed",

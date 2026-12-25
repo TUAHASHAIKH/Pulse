@@ -136,7 +136,7 @@ async def _repair(
     repairs = [r for r in review["repair_results"] if not any(r.covers(i) for i in replaced)]
     repairs.append(result)
     review["repair_results"] = sorted(repairs, key=lambda r: r.finding_index)
-    history_store.replace_repairs(review_id, review["repair_results"])
+    await asyncio.to_thread(history_store.replace_repairs, review_id, review["repair_results"])
 
     await emit_event("agent_completed", {
         "agent": "repair",
