@@ -187,7 +187,7 @@ export function LiveRunView({
           </div>
           {agentFindings.length === 0 ? (
             <p className={ui.muted} style={{ fontSize: 13, padding: "8px 0" }}>
-              {isActive ? "Findings appear here as each agent finishes." : "Nothing reported."}
+              {isActive ? "Findings appear here when the agents have finished, before the repairs." : "Nothing reported."}
             </p>
           ) : (
             [...agentFindings]

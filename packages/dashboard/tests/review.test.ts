@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { agentStatesOf, catchUp, eventsOf, isRunning, tokensOf, unfinished, verdictOf } from "../src/lib/review";
+import { agentStatesOf, catchUp, eventsOf, isRunning, repairsRunningIn, resultsOf, tokensOf, unfinished, verdictOf } from "../src/lib/review";
 import type { AgentResult, PulseEvent } from "../src/lib/socket";
 
 let clock = 1000;
@@ -66,6 +66,33 @@ describe("what the agents are doing", () => {
 
   test("stops with the review", () => {
     assert.deepEqual(states(live("a", "review_started", ["agent_started", { agent: "security" }], "review_cancelled"), "a"), { security: "idle" });
+  });
+});
+
+describe("the findings", () => {
+  const found = (...titles: string[]) => ({ results: [{ agent_name: "security", findings: titles.map((title) => ({ title })) }] });
+  const titles = (events: PulseEvent[], id: string) => resultsOf(events, id).flatMap((r) => r.findings.map((f) => f.title));
+
+  test("are there before the repairs, and only once after them", () => {
+    const repairing = live("a", "review_started", ["findings_ready", found("x", "y")], ["repair_started", { finding_index: 1 }]);
+    assert.deepEqual(titles(repairing, "a"), ["x", "y"]);
+    assert.deepEqual(titles([...live("a", ["review_completed", found("x", "y")]), ...repairing], "a"), ["x", "y"]);
+    assert.deepEqual(titles([...live("a", "review_cancelled"), ...repairing], "a"), ["x", "y"]);
+    assert.deepEqual(titles(repairing, "b"), []);
+  });
+
+  test("of a full audit keep their numbers: repairs of the second batch count on", () => {
+    const first = live("a", "review_started", ["findings_ready", found("x", "y")], ["review_completed", found("x", "y")]);
+    const second = live("a", "review_started", ["findings_ready", found("z")], ["repair_started", { finding_index: 0 }]);
+    assert.deepEqual(titles([...second, ...first], "a"), ["x", "y", "z"]);
+    assert.deepEqual([...repairsRunningIn([...second, ...first], "a")], [2]);
+  });
+
+  test("a repair on request has the number of the whole review", () => {
+    const audit = [...live("a", "review_started", ["review_completed", found("z")]), ...live("a", "review_started", ["review_completed", found("x", "y")])];
+    const asked = live("a", ["repair_started", { finding_index: 2, finding_indices: [1, 2] }]);
+    assert.deepEqual([...repairsRunningIn([...asked, ...audit], "a")], [1, 2]);
+    assert.equal(repairsRunningIn([...live("a", ["repair_completed", { finding_index: 2, finding_indices: [1, 2] }]), ...asked, ...audit], "a").size, 0);
   });
 });
 

@@ -28,6 +28,7 @@ from app.models.agent_models import (
 )
 from app.utils.prompts import get_prompt_path
 from app.webhooks import github_handler
+from app.ws import socket_server
 
 SECRET = "test-webhook-secret"
 DIFF = (
@@ -484,6 +485,29 @@ def test_project_without_tests_gives_an_unverified_fix(monkeypatch, tmp_path, fi
 def test_failing_tests_still_fail_the_repair(monkeypatch, tmp_path):
     result, _ = _repair(monkeypatch, tmp_path, passes_on=1, output="FAILED test_app.py::t - no tests for this found\n1 failed", exit_code=1)
     assert result.status == RepairStatus.FAILED
+
+
+def test_the_findings_are_shown_before_the_repairs(monkeypatch, tmp_path):
+    """The dashboard only had their number until the last repair was done, minutes later."""
+    _fake_llm(monkeypatch)
+    (tmp_path / ".pulse" / "settings.json").write_text(json.dumps({"static_analysis": False}), encoding="utf-8")
+    sent = []
+
+    async def emit(name, data, room=None):
+        sent.append((name, data))
+
+    async def repair(finding, finding_index, **kwargs):
+        sent.append(("repairing", finding_index))
+        return RepairResult(finding_index=finding_index, status=RepairStatus.UNVERIFIED, patch="p")
+
+    monkeypatch.setattr(socket_server.sio, "emit", emit)
+    monkeypatch.setattr(graph_builder, "run_repair", repair)
+    asyncio.run(review_runner.run_review(ReviewRequest(diff=DIFF, source=ReviewSource.MANUAL)))
+    names = [name for name, _ in sent]
+    assert names.index("findings_ready") < names.index("repairing")
+    early, final = dict(sent)["findings_ready"], dict(sent)["review_completed"]
+    assert early["review_id"] == final["review_id"]
+    assert early["results"] == final["results"] and len(final["results"]) == 3  # the same findings in the same order
 
 
 # ─── Pull requests are repaired from their own code ───

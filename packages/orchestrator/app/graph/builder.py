@@ -147,6 +147,8 @@ async def dedup_node(state: ReviewState):
     deduped, suppressed = apply_suppressions(deduped, code, parsed)
     if suppressed:
         await emit_event("findings_suppressed", {"count": suppressed})
+    # the repairs that follow can take minutes: nobody has to wait for them to read the findings
+    await emit_event("findings_ready", {"results": [r.model_dump() for r in deduped]})
     if deduped:
         object.__setattr__(deduped[0], "_dedup_replace", True)
     return {"results": deduped}

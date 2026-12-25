@@ -43,6 +43,37 @@ export function eventsOf(events: PulseEvent[], reviewId: string): PulseEvent[] {
   return own.slice(0, start + 1);
 }
 
+const ofType = (events: PulseEvent[], type: PulseEvent["type"], reviewId: string) => events.filter((e) => e.type === type && e.payload.review_id === reviewId);
+const completedResults = (events: PulseEvent[], reviewId: string): AgentResult[] =>
+  ofType(events, "review_completed", reviewId).reverse().flatMap((e) => e.payload.results ?? []); // oldest batch first
+
+/**
+ * The findings of a review, in the order that repairs count them. Those of the
+ * running batch are there as soon as they are checked, before the repairs.
+ */
+export function resultsOf(events: PulseEvent[], reviewId: string): AgentResult[] {
+  const batch = eventsOf(events, reviewId);
+  const early = ofType(batch, "review_completed", reviewId).length ? [] : ofType(batch, "findings_ready", reviewId);
+  return [...completedResults(events, reviewId), ...early.flatMap((e) => e.payload.results ?? [])];
+}
+
+/** Findings with a repair running right now (automatic or on request). */
+export function repairsRunningIn(events: PulseEvent[], reviewId: string): Set<number> {
+  const running = new Set<number>();
+  for (const { type, payload } of [...events].reverse()) { // oldest first
+    if (payload.review_id !== reviewId) continue;
+    if (type === "review_cancelled" || type === "review_failed") running.clear();
+    if (typeof payload.finding_index !== "number") continue;
+    const all: number[] = payload.finding_indices?.length ? payload.finding_indices : [payload.finding_index];
+    if (type === "repair_started") all.forEach((n) => running.add(n));
+    if (type === "repair_succeeded" || type === "repair_failed" || type === "repair_skipped" || type === "repair_completed") all.forEach((n) => running.delete(n));
+  }
+  if (!isRunning(events, reviewId)) return running;
+  // while a full audit runs, its repairs are numbered within their batch
+  const before = completedResults(events, reviewId).reduce((n, r) => n + r.findings.length, 0);
+  return new Set([...running].map((n) => n + before));
+}
+
 /** What each agent is doing, from the events of one review. */
 export function agentStatesOf(events: PulseEvent[]): Map<string, AgentRuntimeState> {
   const states = new Map<string, AgentRuntimeState>();

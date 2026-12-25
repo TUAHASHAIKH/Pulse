@@ -16,6 +16,7 @@ Events emitted:
   - "static_analysis_completed"   → ruff, bandit and the other tools are done
   - "agent_started" / "agent_completed"
   - "findings_suppressed"         → findings marked as "not a bug" before
+  - "findings_ready"              → the checked findings, before the repairs start
   - "repair_started", "repair_attempt", "repair_succeeded", "repair_failed", "repair_skipped", "repair_completed"
   - "fix_delivered"               → a fix was applied, committed or posted
   - "catch_up"                    → to a page that just connected: the events so far of every running review

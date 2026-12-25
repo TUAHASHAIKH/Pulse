@@ -222,7 +222,7 @@ export function FindingsView({
               reviewId={currentReview.reviewId}
               repairStatus={latestRepairs.find((r) => repairCovers(r, finding.index))?.status}
               repairing={repairsRunning.has(finding.index)}
-              canRepair={!currentReview.isActive && !currentReview.cancelled}
+              canRepair={!currentReview.isActive && !currentReview.cancelled && !currentReview.error}
               onOpenRepair={() => onOpenRepair(finding.index)}
               related={finding.related_group ? agentFindings.filter((f) => f.related_group === finding.related_group && f.index !== finding.index) : []}
               onSelect={setSelected}

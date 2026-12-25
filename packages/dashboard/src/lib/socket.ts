@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo, useCallback } from "react";
 import { io } from "socket.io-client";
 import type { AgentStatus } from "./agents";
 import { getOrchestratorUrl } from "./config";
-import { agentStatesOf, catchUp, eventsOf, isRunning, tokensOf, type EarlierEvent } from "./review";
+import { agentStatesOf, catchUp, type EarlierEvent, eventsOf, isRunning, repairsRunningIn, resultsOf, tokensOf } from "./review";
 
 /* ─── Types ─── */
 
@@ -167,6 +167,7 @@ const EVENT_TYPES = [
   "agent_started",
   "agent_completed",
   "findings_suppressed",
+  "findings_ready",
   "review_completed",
   "review_cancelled",
   "review_failed",
@@ -292,8 +293,7 @@ export function usePulseSocket() {
       startedAt: allStarts[allStarts.length - 1].timestamp, // oldest start event
       completedAt: cancelEvent?.timestamp ?? failEvent?.timestamp ?? (allCompletions.length > 0 ? allCompletions[0].timestamp : undefined), // newest completion
       totalFindings,
-      // oldest batch first: repairs point at findings by their number in this order
-      results: [...allCompletions].reverse().flatMap((e) => e.payload.results || []),
+      results: resultsOf(events, reviewId),
       isActive,
       cancelled,
       error: failEvent ? failEvent.payload.error || "The review could not run" : undefined,
@@ -360,19 +360,7 @@ export function usePulseSocket() {
     return list.sort((a, b) => a.finding_index - b.finding_index);
   }, [events, currentReviewId, showingSaved, opened]);
 
-  /** Findings with a repair running right now (auto or on request). */
-  const repairsRunning = useMemo((): Set<number> => {
-    const running = new Set<number>();
-    for (const e of [...events].reverse()) {
-      const i = e.payload?.finding_index;
-      if (typeof i !== "number" || e.payload.review_id !== currentReviewId) continue;
-      const all: number[] = e.payload?.finding_indices?.length ? e.payload.finding_indices : [i];
-      if (e.type === "repair_started") all.forEach((n) => running.add(n));
-      if (e.type === "repair_succeeded" || e.type === "repair_failed" || e.type === "repair_skipped" || e.type === "repair_completed") all.forEach((n) => running.delete(n));
-      if (e.type === "review_cancelled" || e.type === "review_failed") running.clear();
-    }
-    return running;
-  }, [events, currentReviewId]);
+  const repairsRunning = useMemo(() => repairsRunningIn(events, currentReviewId), [events, currentReviewId]);
 
   /* ─── Derived: events of the current (latest) review only ─── */
   const currentEvents = useMemo((): PulseEvent[] => {
