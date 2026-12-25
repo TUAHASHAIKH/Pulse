@@ -208,17 +208,6 @@ _pulse_config = _find_pulse_config()
 settings = load_settings_from(_pulse_config)
 
 
-def get_pulse_config_path() -> Optional[str]:
-    """
-    Returns the path to the .pulse/config.json that was loaded,
-    or None if no config file was found.
-    Useful for `pulse init` to know if config already exists.
-    """
-    if _pulse_config:
-        return _pulse_config.get("_config_path")
-    return None
-
-
 def get_project_root() -> Optional[str]:
     """
     Returns the project root directory (where .pulse/ lives),

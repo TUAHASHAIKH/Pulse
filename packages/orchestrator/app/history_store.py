@@ -123,19 +123,6 @@ def replace_repairs(review_id: str, repairs: Iterable[Any]) -> bool:
     return _write(path, record)
 
 
-def update_repair(review_id: str, repair: Any) -> bool:
-    """Add or replace one repair result in a saved review."""
-    record = load_review(review_id)
-    path = _path(review_id)
-    if record is None or path is None:
-        return False
-    data = _dump([repair])[0]
-    repairs = [r for r in record.get("repair_results", []) if r.get("finding_index") != data.get("finding_index")]
-    repairs.append(data)
-    record["repair_results"] = sorted(repairs, key=lambda r: r.get("finding_index", 0))
-    return _write(path, record)
-
-
 def summarize(record: dict) -> dict:
     """The small shape the dashboard lists: counts, not findings."""
     results = record.get("results", [])

@@ -7,7 +7,6 @@ of the running server — fast, reliable, no network needed.
 
 import hashlib
 import hmac
-import pytest
 
 # Add the app directory to the path
 import sys

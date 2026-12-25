@@ -137,11 +137,11 @@ async def post_as_pr_comment(
     # A comment stays when the commit with the secret is removed
     shown = scrub(patch)
     how_to_apply = (
-        f"*To apply this fix locally, run:*\n"
-        f"```bash\n"
-        f"# Save the patch from above to a file, then:\n"
-        f"git apply fix.patch\n"
-        f"```\n"
+        "*To apply this fix locally, run:*\n"
+        "```bash\n"
+        "# Save the patch from above to a file, then:\n"
+        "git apply fix.patch\n"
+        "```\n"
     ) if shown == patch else "*The secret was removed from this patch, so it can't be applied as it is.*\n"
 
     # Format the comment

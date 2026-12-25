@@ -13,9 +13,9 @@ from app.context.syntax_checker import (
     check_syntax_for_file,
     _check_delimiters,
 )
-from app.models.agent_models import Finding, Severity, AgentResult
+from app.models.agent_models import Finding, Severity
 from app.validation.finding_validator import validate_finding
-from app.agents.dedup import _get_domain_owner, deduplicate_findings
+from app.agents.dedup import _get_domain_owner
 
 
 SAMPLE_DIFF_WITH_SYNTAX_ERROR = """diff --git a/src/utils.py b/src/utils.py

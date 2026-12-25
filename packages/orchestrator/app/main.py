@@ -39,7 +39,7 @@ from app.models.webhook_events import HealthResponse
 from app.models.agent_models import (
     ReviewRequest, ReviewSource, ReviewAPIRequest, ReviewAPIResponse,
     FullAuditAPIRequest,
-    FixApplicationRequest, FixApplicationResponse, FixDeliveryMethod,
+    FixApplicationRequest, FixApplicationResponse,
 )
 from app.agents.review_runner import run_review, get_review, cancel_review, active_reviews
 from app.agents import full_audit

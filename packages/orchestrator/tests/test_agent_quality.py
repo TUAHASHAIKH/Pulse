@@ -2,7 +2,6 @@
 
 import asyncio
 
-import pytest
 
 from app.context.diff_parser import parse_diff
 from app.models.agent_models import Finding, Severity, AgentResult

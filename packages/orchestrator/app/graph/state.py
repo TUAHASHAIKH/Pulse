@@ -1,4 +1,4 @@
-from typing import TypedDict, List, Any
+from typing import TypedDict, List
 import operator
 from typing_extensions import Annotated
 from app.models.agent_models import AgentResult, RepairResult

@@ -7,7 +7,6 @@ from concurrent.futures import Executor, Future
 
 import pytest
 
-from app.sentinel import guard as guard_module
 from app.sentinel.detector import AppHistory
 from app.sentinel.docker_connector import DockerConnector, PlatformUnavailable, failing_since, parse_time, read_exits, read_log
 from app.sentinel.guard import Guard

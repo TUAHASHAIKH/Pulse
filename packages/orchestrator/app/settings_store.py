@@ -15,7 +15,7 @@ For a production system, this would be a proper database.
 
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from app.config import get_project_root
 from app.utils.files import load_json, write_atomic
@@ -107,10 +107,3 @@ def get_setting(key: str, default: Any = None) -> Any:
     """Get a single setting value."""
     settings = load_settings()
     return settings.get(key, default)
-
-
-def update_setting(key: str, value: Any) -> bool:
-    """Update a single setting and save."""
-    settings = load_settings()
-    settings[key] = value
-    return save_settings(settings)

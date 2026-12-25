@@ -83,7 +83,7 @@ def test_a_saved_review_is_read_only_once_for_the_list(pulse_dir, monkeypatch):
     for _ in range(3):
         assert {r["review_id"] for r in history_store.list_reviews()} == {"a", "b"}
     assert sorted(read) == ["a", "b"]
-    history_store.update_repair("a", _repair(0))
+    history_store.replace_repairs("a", [_repair(0)])
     assert {r["review_id"]: r["repairs_total"] for r in history_store.list_reviews()} == {"a": 1, "b": 0}
     (pulse_dir / "history" / "b.json").unlink()
     assert [r["review_id"] for r in history_store.list_reviews()] == ["a"]
@@ -95,12 +95,9 @@ def test_history_rejects_path_like_ids(pulse_dir):
     assert history_store.load_review("../../settings") is None
 
 
-def test_update_repair_replaces_by_index(pulse_dir):
-    req = ReviewRequest(diff="", source=ReviewSource.CLI)
-    history_store.save_review("r1", status="completed", request=req, started_at=0.0,
-                              results=_results(), repair_results=[_repair(0, RepairStatus.FAILED)])
-    history_store.update_repair("r1", _repair(0))
-    history_store.update_repair("r1", _repair(2))
+def test_the_repairs_of_a_saved_review_can_be_replaced(pulse_dir):
+    _save("r1")
+    assert history_store.replace_repairs("r1", [_repair(2), _repair(0)]) and not history_store.replace_repairs("gone", [])
     repairs = history_store.load_review("r1")["repair_results"]
     assert [(r["finding_index"], r["status"]) for r in repairs] == [(0, "succeeded"), (2, "succeeded")]
 

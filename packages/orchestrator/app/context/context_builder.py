@@ -28,12 +28,6 @@ IMPORT_PATTERNS = [
     re.compile(r"^\s*const\s+.+\s*=\s*require\s*\(", re.MULTILINE),
 ]
 
-TEST_SUFFIXES = (
-    ".test.ts", ".test.tsx", ".test.js", ".test.jsx",
-    ".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx",
-)
-TEST_PREFIXES = ("test_", "tests/test_")
-
 
 def _read_file_safe(path: Path, max_lines: int = MAX_FILE_LINES) -> Optional[str]:
     try:
