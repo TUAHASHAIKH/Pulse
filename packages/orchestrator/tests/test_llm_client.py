@@ -66,3 +66,9 @@ def test_newer_openai_models_are_asked_in_their_way(monkeypatch):
     )()
     assert answer.parsed_json == {"findings": []} and len(requests) == 3
     assert "max_tokens" not in requests[-1] and "temperature" not in requests[-1] and requests[-1]["max_completion_tokens"] > 0
+
+
+def test_a_wrapped_answer_is_unwrapped_for_every_provider(monkeypatch):
+    for provider in ("openai", "groq"):
+        answer, _ = ask(monkeypatch, {"response": {"patch": "p", "confidence": 1}}, provider=provider)()
+        assert answer.parsed_json == {"patch": "p", "confidence": 1}

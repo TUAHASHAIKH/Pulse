@@ -452,7 +452,7 @@ class LLMClient:
         content = json.dumps(parsed) if parsed is not None else "".join(text_parts)
         if parsed is None:
             # Model answered in text despite the forced tool — try to parse it.
-            parsed = self._try_parse_json(content)
+            parsed = unwrap_reply(self._try_parse_json(content))
 
         truncated = getattr(response, "stop_reason", None) == "max_tokens"
 
@@ -515,7 +515,7 @@ class LLMClient:
     ) -> LLMResponse:
         choice = response.choices[0]
         content = choice.message.content or ""
-        parsed = self._try_parse_json(content)
+        parsed = unwrap_reply(self._try_parse_json(content))
         truncated = getattr(choice, "finish_reason", None) == "length"
 
         token_usage = TokenUsage(
