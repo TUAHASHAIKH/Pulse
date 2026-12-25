@@ -5,6 +5,7 @@ import { AlertCircle, CheckCircle2, Copy, Flag, ShieldCheck, Wrench } from "luci
 import { EmptyState, PageHeader } from "../ui/PageHeader";
 import { send } from "../../lib/api";
 import { agentLabel, duration, sourceLabel, timeAgo } from "../../lib/format";
+import { ignoreComment, isDiff, newSide } from "../../lib/snippets";
 import { unfinished, verdictOf } from "../../lib/review";
 import { repairCovers, type AgentFinding, type usePulseSocket } from "../../lib/socket";
 import ui from "../ui/ui.module.css";
@@ -212,7 +213,7 @@ export function FindingsView({
 
           {finding && (
             <FindingDetail
-              key={finding.index}
+              key={`${currentReview.reviewId} ${finding.index}`}
               finding={finding}
               reviewId={currentReview.reviewId}
               repairStatus={latestRepairs.find((r) => repairCovers(r, finding.index))?.status}
@@ -292,7 +293,7 @@ function FindingDetail({
   const evidence = (finding.evidence || "").split("\n").filter((l) => l.trim() !== "");
   const fix = (finding.suggested_fix || "").replace(/\s+$/, "");
   const fixLines = fix ? fix.split("\n") : [];
-  const fixIsDiff = fixLines.some((l) => /^[+-]/.test(l));
+  const fixIsDiff = isDiff(fix);
   const source =
     finding.source === "static"
       ? `static · ${finding.rule_id ?? "tool"}`
@@ -386,11 +387,11 @@ function FindingDetail({
           )
         )}
         {fix && (
-          <button type="button" className={ui.btn} onClick={() => copy(stripDiff(fix, fixIsDiff), "Fix")}>
+          <button type="button" className={ui.btn} onClick={() => copy(newSide(fix), "Fix")}>
             <Copy size={16} aria-hidden /> Copy fix
           </button>
         )}
-        <button type="button" className={ui.btn} onClick={() => copy(ignoreComment(finding), "pulse-ignore comment")}>
+        <button type="button" className={ui.btn} onClick={() => copy(ignoreComment(finding.file, finding.category), "pulse-ignore comment")}>
           <Copy size={16} aria-hidden /> Copy pulse-ignore
         </button>
         <button type="button" className={ui.btnQuiet} style={{ marginLeft: "auto" }} onClick={markFalsePositive} disabled={busy}>
@@ -404,23 +405,4 @@ function FindingDetail({
       )}
     </article>
   );
-}
-
-/** Keep the new side of a diff-style fix. */
-function stripDiff(fix: string, isDiff: boolean): string {
-  if (!isDiff) return fix;
-  return fix
-    .split("\n")
-    .filter((l) => !l.startsWith("-"))
-    .map((l) => l.replace(/^\+/, ""))
-    .join("\n");
-}
-
-/** A pulse-ignore comment in the file's comment syntax. */
-function ignoreComment(f: AgentFinding): string {
-  const ext = f.file.split(".").pop()?.toLowerCase() ?? "";
-  const hash = ["py", "rb", "sh", "yaml", "yml", "toml", "r", "pl", "ps1", "dockerfile", "env"];
-  const dash = ["sql", "lua", "hs"];
-  const lead = hash.includes(ext) ? "#" : dash.includes(ext) ? "--" : "//";
-  return `${lead} pulse-ignore[${f.category}]`;
 }
