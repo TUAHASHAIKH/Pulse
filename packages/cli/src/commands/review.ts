@@ -199,6 +199,7 @@ export async function reviewCommand(options: {
     reviewSpinner.succeed(`Review complete (ID: ${data.review_id})`);
 
     showReview(data);
+    if (options.pr && data.message) printInfo(data.message); // also whether the comment was posted
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     reviewSpinner.fail(`Review request failed: ${message}`);

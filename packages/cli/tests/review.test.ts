@@ -71,4 +71,13 @@ describe("pulse review", { concurrency: 4 }, () => {
     assert.match(out, /2 fixes generated, 1 not tested/);
     assert.match(out, /dashboard/);
   });
+
+  test("a comment that could not be posted is mentioned", async () => {
+    const message = "1 total issue(s) found. The comment could not be posted on the pull request: 403";
+    for (const args of [["--pr", "acme/shop#7"], ["--pr", "acme/shop#7", "--ci"]]) {
+      const { out, sent } = await reviewing(review([agent("security")], { message }), { args });
+      assert.match(out, /could not be posted on the pull request: 403/);
+      assert.deepEqual([sent[0].body.repo, sent[0].body.pr_number], ["acme/shop", 7]);
+    }
+  });
 });

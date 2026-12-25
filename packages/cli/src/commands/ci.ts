@@ -91,6 +91,7 @@ export async function ciReviewCommand(options: CiOptions): Promise<void> {
     }
 
     printSummary(findings);
+    if (options.pr && data.message) log(data.message); // also whether the comment was posted
 
     const agentErrors = results.filter((r) => r.error);
     for (const r of agentErrors) log(`ERROR: ${r.agent_name} agent did not complete: ${r.error}`);
