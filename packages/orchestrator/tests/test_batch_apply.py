@@ -102,19 +102,3 @@ def test_patch_outside_project_is_refused(project, tmp_path_factory):
     res = run([repair(0, evil)], str(project), dry_run=False)
     assert not res.success and res.outcomes[0].status == "conflict"
     assert (outside / "victim.py").read_text(encoding="utf-8") == ORIGINAL
-
-
-def test_fallback_applier_matches_whole_lines_only():
-    from app.agents.fix_applicator import _apply_hunks_to_content
-    content = "line 2\nline 20\n"
-    # removes "line 2" only once it is gone: must not rewrite the start of "line 20"
-    ok, out, _ = _apply_hunks_to_content("line 20\n", [(["line 2"], ["new"], ["line 2"], ["new"])])
-    assert not ok and out == "line 20\n"
-    ok, out, _ = _apply_hunks_to_content(content, [(["line 2"], ["new"], ["line 2"], ["new"])])
-    assert ok and out == "new\nline 20\n"
-
-
-def test_fallback_applier_keeps_crlf_line_endings():
-    from app.agents.fix_applicator import _apply_hunks_to_content
-    ok, out, _ = _apply_hunks_to_content("a\r\nb\r\nc\r\n", [(["a", "b"], ["a", "B"], ["b"], ["B"])])
-    assert ok and out == "a\r\nB\r\nc\r\n"

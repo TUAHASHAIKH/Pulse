@@ -16,6 +16,7 @@ import subprocess
 import base64
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 from app.agents.formatter import code_block, plain
 from app.models.agent_models import FixApplicationResponse
@@ -30,226 +31,6 @@ SCRUBBED_PATCH = (
     "This fix was loaded from history, where its secret was removed, so it can't be applied. "
     "Repair the finding again to get a new one."
 )
-
-
-def _clean_patch(patch: str) -> str:
-    """
-    Clean and normalize an LLM-generated patch so `git apply` can read it reliably.
-    - Strips markdown code block formatting if present (```diff ... ```)
-    - Normalizes line endings to LF (\n)
-    - Ensures blank context lines inside diff hunks start with a space (' ')
-    - Ensures every patch ends with a newline (\n)
-    """
-    if not patch:
-        return ""
-
-    lines = patch.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    cleaned = []
-    in_diff = False
-    in_hunk = False
-
-    for raw_line in lines:
-        line = raw_line.rstrip()
-        stripped_left = line.lstrip()
-        if stripped_left.startswith("```") or stripped_left == "`":
-            continue
-        if line.startswith("--- ") or line.startswith("+++ "):
-            in_diff = True
-            in_hunk = False
-            cleaned.append(line)
-            continue
-        if line.startswith("@@ "):
-            in_hunk = True
-            cleaned.append(line)
-            continue
-        if in_hunk:
-            if line == "":
-                cleaned.append(" ")
-            elif line[0] not in (" ", "+", "-", "\\"):
-                cleaned.append(" " + line)
-            else:
-                cleaned.append(line)
-        elif in_diff:
-            cleaned.append(line)
-        else:
-            if line.startswith("diff --git"):
-                cleaned.append(line)
-
-    result = "\n".join(cleaned).strip()
-    if result:
-        result += "\n"
-    return result
-
-
-def _parse_patch_hunks(patch: str) -> dict[str, list[tuple[list[str], list[str], list[str], list[str]]]]:
-    """
-    Parse a unified diff into per-file hunks.
-
-    Returns:
-        {relative_path: [(old_lines, new_lines, removals, additions), ...]}
-    """
-    lines = patch.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    current_file = None
-    file_hunks: dict[str, list[tuple[list[str], list[str], list[str], list[str]]]] = {}
-
-    old_lines: list[str] = []
-    new_lines: list[str] = []
-    just_removals: list[str] = []
-    just_additions: list[str] = []
-    in_hunk = False
-
-    def _flush_hunk() -> None:
-        nonlocal old_lines, new_lines, just_removals, just_additions, in_hunk
-        if current_file and in_hunk and (old_lines or new_lines):
-            file_hunks.setdefault(current_file, []).append(
-                (list(old_lines), list(new_lines), list(just_removals), list(just_additions))
-            )
-        old_lines = []
-        new_lines = []
-        just_removals = []
-        just_additions = []
-        in_hunk = False
-
-    for line in lines:
-        if line.startswith("+++ "):
-            _flush_hunk()
-            path_str = line[4:].strip().split("\t")[0]
-            if path_str.startswith("b/"):
-                path_str = path_str[2:]
-            elif path_str.startswith("a/"):
-                path_str = path_str[2:]
-            current_file = path_str
-            file_hunks.setdefault(current_file, [])
-            continue
-
-        if line.startswith("@@ "):
-            _flush_hunk()
-            in_hunk = True
-            continue
-
-        if in_hunk and current_file:
-            if line.startswith("-"):
-                val = line[1:]
-                old_lines.append(val)
-                just_removals.append(val)
-            elif line.startswith("+"):
-                val = line[1:]
-                new_lines.append(val)
-                just_additions.append(val)
-            elif line.startswith(" ") or line == "":
-                val = line[1:] if line.startswith(" ") else ""
-                old_lines.append(val)
-                new_lines.append(val)
-
-    _flush_hunk()
-    return file_hunks
-
-
-def _find_block(lines: list[str], block: list[str]) -> list[int]:
-    """Start positions where `block` matches whole lines (trailing spaces ignored)."""
-    n = len(block)
-    if n == 0:
-        return []
-    want = [b.rstrip() for b in block]
-    return [i for i in range(len(lines) - n + 1) if [l.rstrip() for l in lines[i:i + n]] == want]
-
-
-def _apply_hunks_to_content(
-    content: str,
-    hunks: list[tuple[list[str], list[str], list[str], list[str]]],
-) -> tuple[bool, str, str]:
-    """
-    Apply parsed hunks to in-memory file content. Returns (ok, new_content, error).
-
-    Matches WHOLE lines only. (It used to search for text inside the file, so
-    "line 2" could match the start of "line 20" and the wrong line was
-    rewritten.) Keeps the file's line endings.
-    """
-    eol = "\r\n" if "\r\n" in content else "\n"
-    trailing_newline = content.endswith(("\n", "\r"))
-    lines = content.splitlines()
-
-    for old_lines_list, new_lines_list, removals_list, additions_list in hunks:
-        old, new = list(old_lines_list), list(new_lines_list)
-        # a final empty context line comes from the patch's last newline, not the file
-        while old and new and old[-1] == "" and new[-1] == "":
-            old.pop()
-            new.pop()
-
-        at = _find_block(lines, old)
-        if len(at) == 1:
-            lines[at[0]:at[0] + len(old)] = new
-            continue
-
-        if removals_list:
-            at = _find_block(lines, removals_list)
-            if len(at) == 1:
-                lines[at[0]:at[0] + len(removals_list)] = additions_list
-                continue
-            return False, content, "Could not locate unique matching code block"
-        return False, content, "Context mismatch for additions-only hunk"
-
-    return True, eol.join(lines) + (eol if trailing_newline and lines else ""), ""
-
-
-def _hunks_already_applied(
-    content: str,
-    hunks: list[tuple[list[str], list[str], list[str], list[str]]],
-) -> bool:
-    """True if the hunks can be undone in `content`, i.e. they are already in it."""
-    reverse = [(new, old, added, removed) for old, new, removed, added in reversed(hunks)]
-    return _apply_hunks_to_content(content, reverse)[0]
-
-
-def _apply_patch_python_fallback(patch: str, project_root: str, simulate: bool = False) -> tuple[bool, list[str], str]:
-    """
-    Fallback patch applier implemented in Python.
-    If git apply fails (due to hunk offset mismatch, trailing whitespace, or formatting),
-    this parses the target file(s) and applies the removals/additions
-    by finding the matching blocks in the file.
-    """
-    file_hunks = _parse_patch_hunks(patch)
-    if not file_hunks:
-        return False, [], "Could not parse filenames from patch"
-
-    files_changed = []
-    root_path = Path(project_root)
-
-    for rel_file, hunks in file_hunks.items():
-        abs_path = root_path / rel_file
-        if not abs_path.exists():
-            matches = list(root_path.rglob(Path(rel_file).name))
-            matches = [m for m in matches if ".git" not in m.parts and "node_modules" not in m.parts]
-            if matches:
-                abs_path = matches[0]
-            else:
-                return False, files_changed, f"Target file not found: {rel_file}"
-
-        try:
-            # bytes, so Windows newline translation can't change the line endings
-            content = abs_path.read_bytes().decode("utf-8", errors="replace")
-        except Exception as e:
-            return False, files_changed, f"Could not read {abs_path}: {e}"
-
-        original_content = content
-        ok, content, err = _apply_hunks_to_content(content, hunks)
-        if not ok:
-            return False, files_changed, f"{err} in {abs_path.name}"
-
-        if content != original_content:
-            if not simulate:
-                try:
-                    abs_path.write_bytes(content.encode("utf-8"))
-                    files_changed.append(rel_file)
-                except Exception as e:
-                    return False, files_changed, f"Could not write {abs_path}: {e}"
-            else:
-                files_changed.append(rel_file)
-
-    if not files_changed:
-        return False, [], "No changes applied (content already up to date or patch empty)"
-
-    return True, files_changed, ""
 
 
 async def apply_locally(
@@ -418,10 +199,9 @@ async def commit_to_branch(
         return FixApplicationResponse(success=False, method="branch", message=SCRUBBED_PATCH)
 
     branch_name = f"pulse/fix-{review_id}"
-    cleaned_patch = _clean_patch(patch)
-    file_hunks = _parse_patch_hunks(cleaned_patch)
+    changes = patches.parse(patch)
 
-    if not file_hunks:
+    if not changes:
         return FixApplicationResponse(
             success=False,
             method="branch",
@@ -446,10 +226,15 @@ async def commit_to_branch(
         commit_response.raise_for_status()
         base_tree_sha = commit_response.json()["tree"]["sha"]
 
+        # a script stays executable
+        tree_info = await client.get(f"/repos/{repo}/git/trees/{base_tree_sha}", params={"recursive": "1"})
+        entries = tree_info.json().get("tree", []) if tree_info.status_code == 200 else []
+        modes = {e["path"]: e["mode"] for e in entries if e.get("type") == "blob"}
+
         tree_entries = []
-        for rel_path, hunks in file_hunks.items():
+        for change in changes:
             content_resp = await client.get(
-                f"/repos/{repo}/contents/{rel_path}",
+                f"/repos/{repo}/contents/{quote(change.path)}",
                 params={"ref": head_sha},
             )
             if content_resp.status_code == 404:
@@ -457,27 +242,32 @@ async def commit_to_branch(
             else:
                 content_resp.raise_for_status()
                 encoded = content_resp.json().get("content", "")
-                current_content = base64.b64decode(encoded).decode("utf-8", errors="replace")
+                # bytes that are not UTF-8 go back as they came
+                current_content = base64.b64decode(encoded).decode("utf-8", errors="surrogateescape")
 
-            ok, new_content, err = _apply_hunks_to_content(current_content, hunks)
-            if not ok and branch_exists and _hunks_already_applied(current_content, hunks):
+            if branch_exists and patches.is_in_text(current_content, change.hunks):
                 continue
-            if not ok:
+            try:
+                new_content = patches.apply_to_text(current_content, change.hunks)
+            except patches.DoesNotFit as e:
                 return FixApplicationResponse(
                     success=False,
                     method="branch",
-                    message=f"Failed to apply patch to {rel_path}: {err}",
+                    message=f"Failed to apply patch to {change.path}: {e}",
                 )
 
             blob_response = await client.post(
                 f"/repos/{repo}/git/blobs",
-                json={"content": new_content, "encoding": "utf-8"},
+                json={
+                    "content": base64.b64encode(new_content.encode("utf-8", errors="surrogateescape")).decode(),
+                    "encoding": "base64",
+                },
             )
             blob_response.raise_for_status()
             blob_sha = blob_response.json()["sha"]
             tree_entries.append({
-                "path": rel_path,
-                "mode": "100644",
+                "path": change.path,
+                "mode": modes.get(change.path, "100644"),
                 "type": "blob",
                 "sha": blob_sha,
             })
@@ -531,7 +321,7 @@ async def commit_to_branch(
                 f"({len(tree_entries)} file(s) changed)."
             ),
             branch_name=branch_name,
-            files_changed=list(file_hunks.keys()),
+            files_changed=[e["path"] for e in tree_entries],
         )
 
     except Exception as e:

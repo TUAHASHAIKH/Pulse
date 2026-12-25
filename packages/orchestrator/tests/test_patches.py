@@ -38,6 +38,13 @@ def test_only_the_changed_line_changes_and_git_agrees(tmp_path, before, after):
     assert (tmp_path / "a.txt").read_bytes() == after
 
 
+def test_whole_lines_only():
+    hunks = parse("--- a/a\n+++ b/a\n@@ -1 +1 @@\n-line 2\n+new\n")[0].hunks
+    assert apply_to_text("line 20\nline 2\n", hunks) == "line 20\nnew\n"
+    with pytest.raises(DoesNotFit):
+        apply_to_text("line 20\n", hunks)  # only its start looks like "line 2"
+
+
 def test_the_line_number_decides_between_equal_places():
     content = "x\none\ntwo\nthree\ny\none\ntwo\nthree\n"
     hunks = parse(PATCH.format("a").replace("-1,3 +1,3", "-6,3 +6,3"))[0].hunks

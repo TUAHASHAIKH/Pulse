@@ -79,7 +79,9 @@ class FakeGitHub:
     async def get(self, url, params=None):
         if "/contents/" in url:
             text = self.commits[params["ref"]][url.split("/contents/")[1]]
-            return self._reply({"content": base64.b64encode(text.encode()).decode()})
+            return self._reply({"content": base64.b64encode(text.encode("utf-8", "surrogateescape")).decode()})
+        if "/git/trees/" in url:
+            return self._reply({"tree": [{"path": "app.py", "mode": "100755", "type": "blob"}]})
         if "/git/ref/heads/" in url:
             sha = self.refs.get("refs/heads/" + url.split("/git/ref/heads/")[1])
             return self._reply({"object": {"sha": sha}}) if sha else self._reply(status=404)
@@ -91,7 +93,8 @@ class FakeGitHub:
         self.writes.append((url, json))
         sha = f"sha{len(self.writes)}"
         if url.endswith("/git/blobs"):
-            self.blobs[sha] = json["content"]
+            assert json["encoding"] == "base64"
+            self.blobs[sha] = base64.b64decode(json["content"]).decode("utf-8", "surrogateescape")
         elif url.endswith("/git/trees"):
             self.trees[sha] = {**self.commits[json["base_tree"]], **{e["path"]: self.blobs[e["sha"]] for e in json["tree"]}}
         elif url.endswith("/git/commits"):
@@ -118,6 +121,16 @@ def test_fix_branch_never_writes_to_another_branch(monkeypatch):
     assert result.success, result.message
     assert list(github.refs) == ["refs/heads/pulse/fix-r1"]
     assert not any("merge" in url or "/pulls" in url for url, _ in github.writes)
+
+
+def test_fix_branch_keeps_the_rest_of_the_file_and_its_mode(monkeypatch):
+    """Other bytes than UTF-8 were replaced, and an executable script lost its permission."""
+    github = FakeGitHub("# caf\udce9\r\nx = eval(y)\r\n")
+    monkeypatch.setattr(fix_applicator.github_client, "_get_client", lambda: github)
+    result = _send(PATCH)
+    assert result.success and result.files_changed == ["app.py"]
+    assert github.commits[github.refs["refs/heads/pulse/fix-r1"]]["app.py"] == "# caf\udce9\r\nx = int(y)\r\n"
+    assert [e["mode"] for url, json in github.writes if url.endswith("/git/trees") for e in json["tree"]] == ["100755"]
 
 
 def test_second_fix_is_added_to_the_branch_not_put_in_place_of_the_first(monkeypatch):

@@ -132,7 +132,7 @@ def test_apply_post_parse_filters_caps_findings():
 
 
 def test_parse_patch_hunks_and_apply_to_content():
-    from app.agents.fix_applicator import _parse_patch_hunks, _apply_hunks_to_content
+    from app.validation.patches import apply_to_text, parse
 
     patch = """--- a/src/auth.py
 +++ b/src/auth.py
@@ -142,11 +142,10 @@ def test_parse_patch_hunks_and_apply_to_content():
 +    password = os.getenv("PASSWORD")
      return True
 """
-    hunks = _parse_patch_hunks(patch)
-    assert "src/auth.py" in hunks
+    [change] = parse(patch)
+    assert change.path == "src/auth.py"
 
     original = 'def login():\n    password = "secret"\n    return True\n'
-    ok, updated, err = _apply_hunks_to_content(original, hunks["src/auth.py"])
-    assert ok is True, err
+    updated = apply_to_text(original, change.hunks)
     assert 'os.getenv("PASSWORD")' in updated
     assert '"secret"' not in updated
