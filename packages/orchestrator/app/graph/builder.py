@@ -141,8 +141,10 @@ async def dedup_node(state: ReviewState):
     static = [StaticFinding.from_dict(d) for d in state.get("static_findings") or []]
     if static:
         validated = merge_static_findings(validated, static, parsed)
-    deduped = deduplicate_findings(validated, state.get("project_root") or get_project_root())
-    deduped, suppressed = apply_suppressions(deduped, state.get("project_root"), parsed)
+    # a pull request is compared with its own code, never with the local copy, which can be another version
+    code = None if state.get("repair_blocked") else state.get("code_root") or state.get("project_root") or get_project_root()
+    deduped = deduplicate_findings(validated, code)
+    deduped, suppressed = apply_suppressions(deduped, code, parsed)
     if suppressed:
         await emit_event("findings_suppressed", {"count": suppressed})
     if deduped:
