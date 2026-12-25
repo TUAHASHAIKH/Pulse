@@ -408,7 +408,7 @@ export function printInitSuccess(config: {
     console.log(`  ${PULSE_DIM("Repo → Settings → Webhooks → Add webhook")}`);
     console.log(`  ${PULSE_GRAY("Payload URL".padEnd(16))} ${chalk.white("http://YOUR_SERVER:8000/webhook/github")}`);
     console.log(`  ${PULSE_GRAY("Content type".padEnd(16))} ${chalk.white("application/json")}`);
-    console.log(`  ${PULSE_GRAY("Secret".padEnd(16))} ${chalk.white(config.webhookSecret.slice(0, 8) + "...")}`);
+    console.log(`  ${PULSE_GRAY("Secret".padEnd(16))} ${chalk.white(config.webhookSecret.slice(0, 8) + "...")} ${PULSE_DIM("all of it: github_webhook_secret in .pulse/config.json")}`);
     console.log(`  ${PULSE_GRAY("Events".padEnd(16))} ${chalk.white("Pull requests")}`);
   }
 

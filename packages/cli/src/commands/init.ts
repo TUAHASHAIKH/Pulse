@@ -6,11 +6,12 @@
  */
 
 import { existsSync } from "node:fs";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { chmod, readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { input, select, confirm, password } from "@inquirer/prompts";
 import { gitSays } from "../utils/git.js";
+import { readJson } from "../utils/json.js";
 import {
   printBanner,
   printCompactBanner,
@@ -33,10 +34,13 @@ export async function initCommand(options: { force?: boolean }): Promise<void> {
 
   printBanner();
 
+  const before = options.force ? null : await readJson(configPath); // --force starts from scratch
+  const settings = await readJson(join(pulseDir, "settings.json"));
+
   // Check if config already exists
   if (existsSync(configPath) && !options.force) {
     const overwrite = await confirm({
-      message: "Configuration already exists (.pulse/config.json). Overwrite?",
+      message: "Configuration already exists (.pulse/config.json). Change it?",
       default: false,
     });
 
@@ -57,7 +61,7 @@ export async function initCommand(options: { force?: boolean }): Promise<void> {
       { name: "OpenAI (GPT)", value: "openai" },
       { name: "Groq (fast inference)", value: "groq" },
     ],
-    default: "anthropic",
+    default: String(before?.llm_provider ?? "anthropic"),
   });
 
   // 2. LLM API Key
@@ -74,7 +78,9 @@ export async function initCommand(options: { force?: boolean }): Promise<void> {
 
   // 3. GitHub Token (optional)
   const wantsGitHub = await confirm({
-    message: "Do you want to set up GitHub integration? (for PR reviews & comments)",
+    message: before?.github_token
+      ? "Do you want to enter a new GitHub token? (No keeps the one you have)"
+      : "Do you want to set up GitHub integration? (for PR reviews & comments)",
     default: false,
   });
 
@@ -86,47 +92,26 @@ export async function initCommand(options: { force?: boolean }): Promise<void> {
     });
   }
 
-  // 4. Auto-generate webhook secret
-  const webhookSecret = randomBytes(32).toString("hex");
-
-  // 5. Build config
-  const config: Record<string, string> = {
-    llm_provider: llmProvider,
-    llm_api_key: llmApiKey,
-    github_webhook_secret: webhookSecret,
-  };
-
-  if (githubToken) {
-    config.github_token = githubToken;
-  }
-
-  // 6. Auto Push Review
+  // 4. Auto Push Review
   const wantsPushReview = await confirm({
     message: "Enable automatic code review before every git push?",
-    default: false,
+    default: Boolean(settings?.auto_review_push),
   });
 
-  // 7. Write config
+  // 5. Write both files. What they held before stays
+  const config = newConfig(before, { provider: llmProvider, key: llmApiKey, githubToken });
   await mkdir(pulseDir, { recursive: true });
-  await writeFile(configPath, JSON.stringify(config, null, 2), "utf-8");
-
-  // 8. Write settings (for push review toggle)
-  if (wantsPushReview) {
-    const settingsPath = join(pulseDir, "settings.json");
-    const settings: Record<string, unknown> = {
-      auto_review_push: true,
-      block_push: true,
-      auto_repair: true,
-      fix_delivery: "ask",
-      repair_max_attempts: 3,
-    };
-    await writeFile(settingsPath, JSON.stringify(settings, null, 2), "utf-8");
+  await writeFile(configPath, JSON.stringify(config, null, 2), { encoding: "utf-8", mode: 0o600 });
+  await chmod(configPath, 0o600); // only you may read the keys, also when the file was there before
+  if (wantsPushReview || settings?.auto_review_push) {
+    const changed = { ...settings, auto_review_push: wantsPushReview };
+    await writeFile(join(pulseDir, "settings.json"), JSON.stringify(changed, null, 2), "utf-8");
   }
 
-  // 9. Ensure .pulse/ is in .gitignore
+  // 6. Ensure .pulse/ is in .gitignore
   await ensureGitignore(projectRoot);
 
-  // 10. Install pre-push hook (if requested)
+  // 7. Install pre-push hook (if requested)
   if (wantsPushReview) {
     try {
       const { hooksCommand } = await import("./hooks.js");
@@ -136,15 +121,27 @@ export async function initCommand(options: { force?: boolean }): Promise<void> {
     }
   }
 
-  // 11. Print styled success output
+  // 8. Print styled success output
   printInitSuccess({
-    wantsGitHub,
+    wantsGitHub: Boolean(config.github_token),
     wantsPushReview,
-    webhookSecret,
+    webhookSecret: String(config.github_webhook_secret),
   });
 }
 
 // ─── Helpers ───
+
+/** Sets the answers and keeps everything else, such as the webhook secret that GitHub already knows. */
+export function newConfig(
+  before: Record<string, unknown> | null,
+  answers: { provider: string; key: string; githubToken: string },
+): Record<string, unknown> {
+  const config: Record<string, unknown> = { ...before, llm_provider: answers.provider, llm_api_key: answers.key.trim() };
+  if (before?.llm_provider !== answers.provider) delete config.llm_model; // the old provider's
+  config.github_webhook_secret ||= randomBytes(32).toString("hex");
+  if (answers.githubToken.trim()) config.github_token = answers.githubToken.trim();
+  return config;
+}
 
 /**
  * Keeps .pulse/, which holds the API keys, out of git. Asks git itself: other
