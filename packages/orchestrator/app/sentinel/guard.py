@@ -65,6 +65,7 @@ class _Watched:
         self.instance = ""
         self.quiet_since: Optional[float] = None
         self.incident: Optional[Incident] = None
+        self.replaced = False  # another release went live during the incident
         self.last_kind = None
         self.acted_at = 0.0
         self.eased: Optional[tuple[str, float, float]] = None  # a restart helped: (release, trouble since, over at)
@@ -172,6 +173,9 @@ class Guard:
                 "": f"new to Guard: good after {HEALTHY_FOR // 60} minutes without problems",
             }[self.store.standing(app.name, snapshot.release)]
             self.say(app.name, f"watching release {snapshot.release.image or snapshot.release.image_id[:19]} ({known})")
+            if app.incident:
+                expected = app.incident.rolled_back_to or app.incident.release
+                app.replaced = app.replaced or snapshot.release.image_id != expected.image_id
 
         since = app.events_until if app.events_until is not None else now - CRASH_WINDOW
         exits = self.connector.exits(snapshot.instance, since, now)
@@ -186,11 +190,9 @@ class Guard:
 
     def _on_problem(self, app: _Watched, now: float, snapshot: Snapshot, problem: Problem, lines: list[LogLine]) -> None:
         incident = app.incident
-        if incident:
-            expected = incident.rolled_back_to or incident.release
-            if snapshot.release.image_id != expected.image_id:  # also when somebody brings the broken one back
-                self._close(app, now, "A new release was deployed")
-                incident = None
+        if incident and app.replaced:  # also when somebody brought the broken one back
+            self._close(app, now, "A new release was deployed")
+            incident = None
         if incident is None:
             self._open(app, now, snapshot, problem, lines)
         elif incident.status == "healing":
@@ -341,3 +343,4 @@ class Guard:
         self.say(app.name, f"RECOVERED  {why} ({incident.id})")
         self._tell(incident)
         app.incident = app.last_kind = None
+        app.replaced = False

@@ -612,6 +612,20 @@ def test_a_release_that_is_deployed_again_gets_the_same_chances(acting):
     assert done == ["restart", "restart"]
 
 
+def test_a_person_goes_back_and_forth_while_guard_is_healing(acting):
+    start, folder = acting
+    platform, guard, done = start()
+    broken = platform.state
+    run(platform, guard, 6)
+    assert done == ["restart"]
+    platform.state = snap(instance="c3", image="img-good", created=platform.time)
+    run(platform, guard, 30)
+    release = broken.release.model_copy(update={"created_at": platform.time})
+    platform.state = broken.model_copy(update={"instance": "c4", "release": release})
+    run(platform, guard, 60)
+    assert done == ["restart", "restart", "roll_back"] and len(saved(folder)) == 2
+
+
 def test_the_broken_release_is_deployed_again_right_after_the_rollback(acting):
     """Guard said that the rollback did not help, although somebody had brought the broken release back."""
     start, folder = acting
