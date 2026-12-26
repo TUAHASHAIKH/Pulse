@@ -142,6 +142,8 @@ class Guard:
             if app.action:
                 self.say(app.name, "finishing the action that has begun")
                 self._collect(app)
+            if app.incident and app.incident.status == "healing":
+                self.say(app.name, "  not confirmed yet that it helped. Guard goes on with it when you start it again")
         if self.news:
             self.news.finish()
 
@@ -164,7 +166,7 @@ class Guard:
             return
         app.missing = False
         if snapshot.instance != app.instance:
-            app.instance = snapshot.instance
+            first_look, app.instance = not app.instance, snapshot.instance
             app.events_until = None
             app.quiet_since = None
             known = {
@@ -173,6 +175,8 @@ class Guard:
                 "": f"new to Guard: good after {HEALTHY_FOR // 60} minutes without problems",
             }[self.store.standing(app.name, snapshot.release)]
             self.say(app.name, f"watching release {snapshot.release.image or snapshot.release.image_id[:19]} ({known})")
+            if first_look and self.actions:
+                self._pick_up(app, now)
             if app.incident:
                 expected = app.incident.rolled_back_to or app.incident.release
                 app.replaced = app.replaced or snapshot.release.image_id != expected.image_id
@@ -188,6 +192,15 @@ class Guard:
         else:
             self._on_quiet(app, now, snapshot)
 
+    def _pick_up(self, app: _Watched, now: float) -> None:
+        """Guard was stopped before it could check that its last action helped."""
+        incident = self.store.unfinished(app.name)
+        if incident:
+            app.incident = incident
+            # as after the action itself: what happened before it doesn't count
+            app.events_until = app.acted_at = max(incident.timeline[-1].at, now - CRASH_WINDOW)
+            self.say(app.name, f"  going on with {incident.id}. Checking that it helped")
+
     def _on_problem(self, app: _Watched, now: float, snapshot: Snapshot, problem: Problem, lines: list[LogLine]) -> None:
         incident = app.incident
         if incident and app.replaced:  # also when somebody brought the broken one back
@@ -199,7 +212,8 @@ class Guard:
             self._note(app, now, f"Still failing: {problem.title}")
             began = problem.model_copy(update={"since": incident.started_at})
             last_good = self.store.last_good(app.name, snapshot.release)
-            self._respond(app, after_failure(incident.decision.action, began, snapshot.release, last_good), snapshot)
+            # by the release as it was then: on Kubernetes a restart makes it look newer
+            self._respond(app, after_failure(incident.decision.action, began, incident.release, last_good), snapshot)
         elif problem.kind != app.last_kind:  # the same incident, showing itself in another way
             if incident.error is None:
                 incident.error = problem.error

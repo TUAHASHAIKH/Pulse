@@ -52,6 +52,17 @@ class Store:
         _write(path, record)
         return path
 
+    def unfinished(self, app: str) -> Optional[Incident]:
+        """The app's last incident, if Guard was stopped before it could check that its action helped."""
+        for path in sorted(self.incidents.glob("inc-*.json"), reverse=True):  # the names begin with the time
+            try:
+                incident = Incident(**json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError, TypeError):
+                continue
+            if incident.app == app:
+                return incident if incident.status == "healing" else None
+        return None
+
     def issues(self) -> dict[str, str]:
         """Incident id -> address of its GitHub issue."""
         try:

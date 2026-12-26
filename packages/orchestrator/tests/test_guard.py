@@ -651,6 +651,41 @@ def test_an_app_that_freezes_again_and_again(acting):
     assert done == ["restart", "roll_back"]
 
 
+def test_guard_goes_on_after_it_was_stopped(acting):
+    """Its last incident said "Healing" for ever, and a new one began from the start."""
+    start, folder = acting
+    platform, guard, done = start()
+    run(platform, guard, 6)
+    assert done == ["restart"]
+    second = Guard(platform, guard.store, [], say=lambda _: None, actions=guard.actions, executor=Inline())
+    run(platform, second, 30)
+    assert done == ["restart", "roll_back"]
+    third = Guard(platform, guard.store, [], say=lambda _: None, actions=guard.actions, executor=Inline())
+    run(platform, third, 150)
+    [incident] = saved(folder)
+    assert incident["status"] == "recovered" and done == ["restart", "roll_back"]
+
+
+def test_only_watching_leaves_an_unfinished_incident_alone(acting):
+    start, folder = acting
+    platform, guard, done = start()
+    run(platform, guard, 6)
+    said = []
+    run(platform, Guard(platform, guard.store, [], say=said.append), 60)
+    assert done == ["restart"] and len(said) < 10
+    assert sorted(i["status"] for i in saved(folder)) == ["healing", "open"]
+
+
+def test_stopping_early_says_that_it_is_not_confirmed(acting):
+    start, _ = acting
+    platform, guard, _ = start()
+    run(platform, guard, 30)
+    said = []
+    guard._say = said.append
+    guard.finish()
+    assert len(said) == 1 and "not confirmed yet" in said[0]
+
+
 def test_other_apps_are_watched_while_one_is_being_healed(tmp_path):
     class Slow(Executor):
         def submit(self, call, *args):
