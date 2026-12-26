@@ -66,8 +66,15 @@ class Mailbox:
             self._sleep(pause)
             pause = min(pause * 2, LONGEST_PAUSE)
 
+    def _from_before(self, incident_id: str) -> Optional[int]:
+        """Its issue, if it was opened in this repository before Guard was started again."""
+        _, here, number = self._store.issues().get(incident_id, "").partition(f"/{self._github.repo}/issues/")
+        if here and number.isdigit():
+            self._issues[incident_id] = int(number)
+        return self._issues.get(incident_id)
+
     def _tell(self, incident: Incident) -> None:
-        number = self._issues.get(incident.id)
+        number = self._issues.get(incident.id) or self._from_before(incident.id)
         if number is None:
             known = self._github.same_problem(incident)
             if known:

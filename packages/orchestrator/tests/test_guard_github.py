@@ -29,7 +29,7 @@ class FakeGitHub:
             return httpx.Response(200, json=[i for i in self.issues if i["state"] == "open"])
         if path == "/issues":
             n = len(self.issues) + 1
-            issue = {**data, "number": n, "state": "open", "html_url": f"https://github.test/issues/{n}", "author_association": "OWNER",
+            issue = {**data, "number": n, "state": "open", "html_url": f"https://github.test/ali/shop/issues/{n}", "author_association": "OWNER",
                      "labels": [{"name": name} for name in data["labels"]]}
             self.issues.append(issue)
             return httpx.Response(201, json=issue)
@@ -91,7 +91,7 @@ def test_one_issue_per_incident_with_news_in_comments(tmp_path):
     mailbox.finish()
     assert len(fake.issues) == 1 and [l["name"] for l in fake.issues[0]["labels"]] == ["pulse-incident", "pulse-fix"]
     assert [n for n, _ in fake.comments] == [1] and "works again" in fake.comments[0][1]
-    assert Store(tmp_path).issues() == {incident().id: "https://github.test/issues/1"}
+    assert Store(tmp_path).issues() == {incident().id: "https://github.test/ali/shop/issues/1"}
 
 
 def test_the_same_crash_does_not_open_a_second_issue(tmp_path):
@@ -102,6 +102,17 @@ def test_the_same_crash_does_not_open_a_second_issue(tmp_path):
     mailbox.send(incident(id="inc-20270101-000003-abcd", app="other"))
     mailbox.finish()
     assert len(fake.issues) == 2 and "happened again" in fake.comments[0][1]
+
+
+def test_after_a_restart_of_guard_the_same_issue_hears_the_news(tmp_path):
+    fake = FakeGitHub()
+    first, _ = box(fake, tmp_path)
+    first.send(incident(status="healing"))
+    first.finish()
+    second, _ = box(fake, tmp_path)
+    second.send(incident(status="recovered"))
+    second.finish()
+    assert len(fake.issues) == 1 and ["works again" in text for _, text in fake.comments] == [True]
 
 
 def test_no_code_no_fix_label(tmp_path):
