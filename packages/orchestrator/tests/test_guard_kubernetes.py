@@ -214,6 +214,33 @@ def test_a_release_that_goes_live_again_is_new_again(world):
     assert connector.snapshot(APP).release.created_at == cluster.time
 
 
+def test_a_broken_release_is_handled_the_same_the_second_time(world):
+    """Its old ReplicaSet is used again. After Guard's restart the release looked newer than its own problem, and was not blamed."""
+    cluster, _, guard, _, folder = world
+    g = guard()
+    run(cluster, g, 130)
+    for _ in range(2):
+        cluster.deploy(template("shop:bad"))
+        for _ in range(2):
+            run(cluster, g, 9)
+            cluster.pods[0]["status"]["conditions"][0] |= {"status": "False", "lastTransitionTime": iso(cluster.time)}
+            run(cluster, g, 15)
+        assert cluster.template["spec"]["containers"][0]["image"] == "shop:good"
+        run(cluster, g, 30 * 60)
+    assert [[a["action"] for a in i["actions"]] for i in saved(folder)] == [["restart", "roll_back"]] * 2
+
+
+def test_pods_that_were_replaced_do_not_make_an_old_release_new(world):
+    cluster, connector, *_ = world
+    good = cluster.template
+    cluster.deploy(template("shop:bad"))
+    cluster.deploy(good)  # goes live again now
+    live = connector.snapshot(APP).release.created_at
+    cluster.time += 5000
+    cluster.pods = [cluster.pod("moved", cluster.sets[0]["metadata"]["uid"], good)]  # e.g. to another computer of the cluster
+    assert connector.snapshot(APP).release.created_at == live == T0
+
+
 def test_watching_changes_nothing(world):
     cluster, _, guard, said, folder = world
     g = guard(act=False)

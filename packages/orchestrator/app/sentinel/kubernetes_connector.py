@@ -141,6 +141,7 @@ class KubernetesConnector:
         self._pods: dict[str, list[dict]] = {}              # instance -> its pods, from the last look
         self._stops: dict[tuple[str, str], int] = {}        # (pod, container) -> stops already reported
         self._ended_logs: dict[tuple[str, str, int], list[LogLine]] = {}
+        self._live: dict[str, tuple[str, float]] = {}       # app -> (its release, live since)
 
     def full_name(self, app: str) -> str:
         return app if "/" in app else f"{self.namespace}/{app}"
@@ -195,7 +196,7 @@ class KubernetesConnector:
                 commit=notes.get(COMMIT_LABEL),
                 restored=_notes(deployment).get(RESTORED) == identity,
                 database_change=notes.get(DATABASE_LABEL) == "true",
-                created_at=live_since(current, sets, pods),
+                created_at=self._remember(app, f"{deployment['metadata']['uid']} {identity}", live_since(current, sets, pods)),
             ),
             running=running,
             restarting=not running,  # Kubernetes starts a stopped container again, always
@@ -203,6 +204,14 @@ class KubernetesConnector:
             health=next((s for s in ("unhealthy", "starting", "healthy") if s in states), "none"),
             failing_since=min((since for _, since in health if since), default=None),
         )
+
+    def _remember(self, app: str, release: str, since: float) -> float:
+        """A release that went live a second time looks newer after a restart, or when its pods move. Guard has seen it before."""
+        known = self._live.get(app)
+        if known and known[0] == release:
+            since = min(since, known[1])
+        self._live[app] = (release, since)
+        return since
 
     @staticmethod
     def _main(containers: list[dict], notes: dict) -> dict:
