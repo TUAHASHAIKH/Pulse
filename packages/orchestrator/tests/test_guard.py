@@ -598,6 +598,20 @@ def test_a_restart_that_only_helps_for_a_while(acting, age, pause, expected):
     assert second["status"] == ("needs_person" if age else "healing")
 
 
+def test_a_release_that_is_deployed_again_gets_the_same_chances(acting):
+    """Guard had restarted it. Then a person went back, and later deployed it again: that is a new start."""
+    start, _ = acting
+    platform, guard, done = start(restart_helps=True)
+    broken = platform.state
+    run(platform, guard, 30)
+    platform.state = snap(instance="c3", image="img-good", created=platform.time)
+    run(platform, guard, 180)
+    release = broken.release.model_copy(update={"created_at": platform.time})
+    platform.state = broken.model_copy(update={"instance": "c4", "release": release, "health": "unhealthy"})
+    run(platform, guard, 30)
+    assert done == ["restart", "restart"]
+
+
 def test_the_broken_release_is_deployed_again_right_after_the_rollback(acting):
     """Guard said that the rollback did not help, although somebody had brought the broken release back."""
     start, folder = acting

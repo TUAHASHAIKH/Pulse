@@ -210,7 +210,8 @@ class Guard:
         if decision.action in _ONLY_AGAIN and app.eased:
             # a slow leak looks recovered after every restart, and would go on like that for ever
             release_id, began, over = app.eased
-            if release_id == release.image_id and problem.since - over <= BACK_AGAIN:
+            same_deployment = release_id == release.image_id and release.created_at <= began
+            if same_deployment and problem.since - over <= BACK_AGAIN:
                 return after_failure(decision.action, problem.model_copy(update={"since": began}), release, last_good)
         return decision
 
