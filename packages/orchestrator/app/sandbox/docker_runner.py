@@ -16,7 +16,8 @@ Safety:
   - Hard 60-second timeout on test execution
   - No network access from inside the container (--network=none). Only prepare()
     has network, and it never holds the project's code (see test_plan.py)
-  - Container is destroyed after every attempt
+  - Container is destroyed after every attempt, and ends by itself if Pulse
+    was closed before it could do that
 
 Docker calls run in threads: they can take long, and the server must go on.
 """
@@ -42,6 +43,7 @@ DOCKERFILE_PATH = Path(__file__).parent / "Dockerfile.sandbox"
 
 # Resource limits
 CONTAINER_TIMEOUT = 60  # seconds
+CONTAINER_LIFETIME = 30 * 60
 CONTAINER_MEMORY = "512m"
 CONTAINER_CPUS = "1.0"
 
@@ -200,7 +202,7 @@ class DockerRunner:
         container = None
         try:
             container = await asyncio.to_thread(
-                client.containers.create, image=SANDBOX_IMAGE, command="sleep infinity",
+                client.containers.create, image=SANDBOX_IMAGE, command=f"sleep {CONTAINER_LIFETIME}", auto_remove=True,
                 detach=True, mem_limit=INSTALL_MEMORY, nano_cpus=int(2e9), working_dir="/workspace",
             )
             await asyncio.to_thread(container.start)
@@ -272,8 +274,8 @@ class DockerRunner:
             container = await asyncio.to_thread(
                 client.containers.create,
                 image=image,
-                command="sleep infinity",  # Keep alive for commands
-               
+                command=f"sleep {CONTAINER_LIFETIME}",  # Keep alive for commands
+                auto_remove=True,
                 detach=True,
                 mem_limit=CONTAINER_MEMORY,
                 nano_cpus=int(float(CONTAINER_CPUS) * 1e9),

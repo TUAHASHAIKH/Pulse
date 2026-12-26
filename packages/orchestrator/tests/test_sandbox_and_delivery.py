@@ -59,6 +59,13 @@ def test_sandbox_is_requested_without_network_or_host_access(monkeypatch, tmp_pa
     assert not any(options.get(k) for k in ("volumes", "mounts", "privileged"))
 
 
+def test_a_sandbox_that_was_left_behind_ends_by_itself(monkeypatch, tmp_path):
+    """When Pulse was closed during a repair, the box ran on for ever and kept its memory."""
+    options, _ = _sandbox(monkeypatch, tmp_path)
+    assert options.get("auto_remove") is True
+    assert 60 < int(options["command"].removeprefix("sleep ")) <= 60 * 60
+
+
 def test_sandbox_copy_leaves_out_pulse_config_and_heavy_folders(monkeypatch, tmp_path):
     """.pulse/config.json holds the API key: it must never reach code under test."""
     for name in ("app.py", ".pulse/config.json", ".git/HEAD", "node_modules/x/index.js", ".venv/a.py"):
