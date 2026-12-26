@@ -1,9 +1,13 @@
-import httpx
-import asyncio
-import json
+"""A diff sent to /api/review as `diff -u` or a person writes it: without the "diff --git" line."""
 
-async def test_review_api():
-    diff = """
+import asyncio
+
+from app.integrations import llm_client as llm_module
+from app.integrations.llm_client import LLMResponse
+from app.models.agent_models import TokenUsage
+from tests.test_system_flow import _agent_of, _client, isolated  # noqa: F401 (isolated: its own .pulse folder)
+
+DIFF = """
 --- a/src/auth.py
 +++ b/src/auth.py
 @@ -10,3 +10,4 @@
@@ -14,19 +18,30 @@ async def test_review_api():
 +    cursor.execute(query)
 +    API_KEY = "sk-live-1234567890"
 """
+INJECTION = {
+    "file": "src/auth.py", "line": 11, "severity": "critical", "category": "sql-injection", "title": "User input inside the SQL text",
+    "explanation": "because", "suggested_fix": "Pass the values as parameters", "confidence": 0.95, "evidence": "query = f\"SELECT * FROM users",
+}
 
-    payload = {
-        "diff": diff
-    }
 
-    print("Sending POST /api/review request with raw diff...")
-    async with httpx.AsyncClient() as client:
-        try:
-            response = await client.post("http://127.0.0.1:8000/api/review", json=payload, timeout=10)
-            print(f"Status: {response.status_code}")
-            print(json.dumps(response.json(), indent=2))
-        except Exception as e:
-            print(f"Error: {e}")
+def test_review_api(monkeypatch):
+    asked = {}
 
-if __name__ == "__main__":
-    asyncio.run(test_review_api())
+    async def answer(**kwargs):
+        agent = _agent_of(kwargs["system_prompt"])
+        asked[agent] = str(kwargs)
+        return LLMResponse(content="", parsed_json={"summary": "s", "findings": [INJECTION] if agent == "security" else []},
+                           token_usage=TokenUsage(), model="fake", duration_seconds=0)
+
+    monkeypatch.setattr(llm_module.llm_client, "call", answer)
+
+    async def send():
+        async with _client() as client:
+            return await client.post("/api/review", json={"diff": DIFF})
+
+    response = asyncio.run(send())
+    review = response.json()
+    assert response.status_code == 200 and review["status"] == "completed"
+    assert "cursor.execute(query)" in asked["security"]
+    found = {(f["file"], f["line"], f["category"]) for result in review["results"] for f in result["findings"]}
+    assert ("src/auth.py", 11, "sql-injection") in found
