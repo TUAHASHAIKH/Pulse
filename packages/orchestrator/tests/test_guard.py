@@ -4,9 +4,12 @@ import json
 import subprocess
 import sys
 from concurrent.futures import Executor, Future
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
+from app.sentinel import docker_connector
 from app.sentinel.detector import AppHistory
 from app.sentinel.docker_connector import DockerConnector, PlatformUnavailable, failing_since, parse_time, read_exits, read_log
 from app.sentinel.guard import Guard
@@ -135,6 +138,23 @@ def test_docker_not_running():
             raise ConnectionError("no docker")
     with pytest.raises(PlatformUnavailable):
         DockerConnector(Dead()).connect()
+
+
+def test_dockers_clock_is_compared_again_after_the_laptop_slept(monkeypatch):
+    here, behind = SimpleNamespace(t=T0), SimpleNamespace(seconds=0)
+    monkeypatch.setattr(docker_connector, "time", SimpleNamespace(time=lambda: here.t))
+
+    class Client:
+        def info(self):
+            return {"SystemTime": datetime.fromtimestamp(here.t - behind.seconds, timezone.utc).isoformat()}
+    connector = DockerConnector(Client())
+    connector.connect()
+    assert connector.now() == pytest.approx(T0)
+    here.t, behind.seconds = T0 + 7200, 3600
+    assert connector.now() == pytest.approx(T0 + 3600)
+    Client.info = lambda self: {}["no answer"]
+    here.t += 600
+    assert connector.now() == pytest.approx(T0 + 4200)  # what it knew last
 
 
 @pytest.mark.parametrize("status,unreachable", [(409, False), (404, False), (500, True)])

@@ -21,6 +21,7 @@ RESTORED_LABEL = "pulse.guard.restored"            # on containers Guard rolled 
 DATABASE_LABEL = "pulse.database-change"           # set by the owner: this release changed the database
 SET_ASIDE = "-pulse-replaced-"                     # in the name of a container Guard replaced
 LOG_LINES = 2000
+CLOCK_CHECK = 300  # seconds; clocks drift apart when a laptop sleeps
 _TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$")
 KILLED = 137  # exit code when the system kills a process
 
@@ -84,21 +85,31 @@ class DockerConnector:
 
     def __init__(self, client: Any = None) -> None:
         self._client = client
-        self._offset = 0.0
+        self._offset = self._clock_checked = 0.0
 
     def connect(self) -> None:
         import docker
         try:
             if self._client is None:
                 self._client = docker.from_env(timeout=10)
-            # Docker Desktop runs in a virtual machine whose clock can differ from ours
-            self._offset = parse_time(self._client.info()["SystemTime"]) - time.time()
+            self._check_clock()
         except Exception as e:
             self._client = None
             raise PlatformUnavailable(str(e)) from e
 
     def now(self) -> float:
+        """By Docker's clock, because it says when things happened."""
+        if not 0 <= time.time() - self._clock_checked < CLOCK_CHECK:
+            try:
+                self._check_clock()
+            except Exception:
+                pass  # out of reach: the next question says so
         return time.time() + self._offset
+
+    def _check_clock(self) -> None:
+        """Docker Desktop runs in a virtual machine whose clock can differ from ours."""
+        self._clock_checked = time.time()
+        self._offset = parse_time(self._client.info()["SystemTime"]) - time.time()
 
     def _ask(self, call, *args, **kwargs):
         import docker
