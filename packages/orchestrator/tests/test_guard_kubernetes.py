@@ -2,6 +2,7 @@
 
 import copy
 import json
+import sys
 from datetime import datetime, timezone
 
 import pytest
@@ -319,6 +320,17 @@ def test_the_cluster_is_fixed_at_the_start(monkeypatch):
     kubectl.connect()
     kubectl.call("get", "pods")
     assert kubectl.context == "minikube" and asked[-1][0] == "--context=minikube" and len([a for a in asked if a[0] == "config"]) == 1
+
+
+def test_an_error_is_shown_from_its_beginning():
+    """kubectl first writes notes for its developers, which cut the real message in half."""
+    kubectl = Kubectl("test")
+    kubectl._program = sys.executable
+    note = 'E1226 19:33:58 1 memcache.go:265] "Unhandled Error" err="could not get the list: Get https://127.0.0.1:9/api?timeout=15s"'
+    real = "Unable to connect to the server: dial tcp 127.0.0.1:9: the target machine refused it."
+    with pytest.raises(KubectlError) as e:
+        kubectl._run(["-c", f"import sys; sys.exit({chr(10).join([note, note, real])!r})"], 20)
+    assert str(e.value) == real
 
 
 def test_no_cluster_is_said_in_words(monkeypatch, capsys):

@@ -64,5 +64,6 @@ class Kubectl:
         except OSError as e:
             raise KubectlError(f"kubectl can't be started ({e})") from e
         if done.returncode:
-            raise KubectlError(done.stderr.strip()[-300:] or f"kubectl stopped with code {done.returncode}")
+            said = done.stderr.strip().splitlines() or [f"kubectl stopped with code {done.returncode}"]
+            raise KubectlError(said[-1].strip()[:300])  # the lines before it are notes for kubectl's developers
         return done.stdout
