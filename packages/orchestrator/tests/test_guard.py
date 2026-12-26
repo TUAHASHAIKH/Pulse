@@ -281,6 +281,24 @@ def test_the_action_count_survives_a_restart_of_guard(tmp_path):
 # ─── The whole loop ───
 
 
+def test_a_container_that_vanishes_during_the_look_hides_no_other_app():
+    """Docker's library lists the containers and then asks about each one. If one was gone by then, Guard saw no app at all."""
+    import docker
+
+    class Api:
+        def containers(self, **_):
+            return [{"Id": "gone"}, {"Id": "shop"}]
+
+        def inspect_container(self, name):
+            if name == "gone":
+                raise docker.errors.NotFound("No such container")
+            return {"Id": name, "Name": f"/{name}"}
+
+    client = docker.DockerClient.__new__(docker.DockerClient)
+    client.api = Api()
+    assert DockerConnector(client).labelled_apps() == ["shop"]
+
+
 class FakePlatform:
     name = "docker"
 

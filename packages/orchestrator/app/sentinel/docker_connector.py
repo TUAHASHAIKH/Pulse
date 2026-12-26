@@ -114,7 +114,7 @@ class DockerConnector:
             raise PlatformUnavailable(str(e)) from e
 
     def labelled_apps(self) -> list[str]:
-        found = self._ask(self._client.containers.list, all=True, filters={"label": f"{WATCH_LABEL}=true"})
+        found = self._ask(self._client.containers.list, all=True, ignore_removed=True, filters={"label": f"{WATCH_LABEL}=true"})
         return sorted(c.name for c in found or [] if SET_ASIDE not in c.name)
 
     def snapshot(self, app: str) -> Optional[Snapshot]:
