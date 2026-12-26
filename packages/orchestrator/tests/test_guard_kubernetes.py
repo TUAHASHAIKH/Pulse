@@ -4,6 +4,7 @@ import copy
 import json
 import sys
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -371,6 +372,33 @@ def test_an_error_is_shown_from_its_beginning():
     with pytest.raises(KubectlError) as e:
         kubectl._run(["-c", f"import sys; sys.exit({chr(10).join([note, note, real])!r})"], 20)
     assert str(e.value) == real
+
+
+def test_the_clusters_clock_is_the_one_that_counts(monkeypatch):
+    """After the laptop had slept, crashes looked like long ago and Guard stayed silent."""
+    here, behind = SimpleNamespace(t=T0), SimpleNamespace(seconds=0)
+    monkeypatch.setattr(kc, "time", SimpleNamespace(time=lambda: here.t))
+    connector = KubernetesConnector(SimpleNamespace(cluster_time=lambda: int(here.t - behind.seconds), connect=lambda: None))
+    connector.connect()
+    assert connector.now() == T0  # a second more or less is only the rounding of the answer
+    here.t, behind.seconds = T0 + 7200, 3600
+    assert connector.now() == pytest.approx(T0 + 3600, abs=1)
+
+    def gone():
+        raise KubectlError("refused")
+    connector.kubectl.cluster_time = gone
+    here.t += 600
+    assert connector.now() == pytest.approx(T0 + 4200, abs=1)  # what it knew last
+
+
+def test_the_clusters_clock_is_read_from_its_reply():
+    kubectl = Kubectl("test")
+    kubectl._program = sys.executable
+    said = 'I1226 1 round_trippers.go:632] "Response" status="200 OK" headers=<\n\tDate: Sat, 26 Dec 2026 14:56:49 GMT\n >'
+    kubectl._questions = lambda *args, timeout: ["-c", f"import sys; print('v1'); print({said!r}, file=sys.stderr)"]
+    assert kubectl.cluster_time() == datetime(2026, 12, 26, 14, 56, 49, tzinfo=timezone.utc).timestamp()
+    kubectl._questions = lambda *args, timeout: ["-c", "print('v1')"]
+    assert kubectl.cluster_time() is None
 
 
 def test_no_cluster_is_said_in_words(monkeypatch, capsys):

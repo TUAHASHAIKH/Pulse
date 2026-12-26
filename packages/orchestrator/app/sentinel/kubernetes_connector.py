@@ -13,7 +13,7 @@ import json
 import time
 from typing import Optional
 
-from app.sentinel.docker_connector import COMMIT_LABEL, DATABASE_LABEL, LOG_LINES, WATCH_LABEL, PlatformUnavailable, parse_time, read_log
+from app.sentinel.docker_connector import CLOCK_CHECK, COMMIT_LABEL, DATABASE_LABEL, LOG_LINES, WATCH_LABEL, PlatformUnavailable, parse_time, read_log
 from app.sentinel.kubectl import Kubectl, KubectlError
 from app.sentinel.log_errors import LogLine
 from app.sentinel.models import Exit, Release, Snapshot
@@ -25,6 +25,7 @@ CONTAINER = "kubectl.kubernetes.io/default-container"
 _NOT_THE_OWNERS = {"kubectl.kubernetes.io/restartedAt"}
 UNREADY_FOR = 10    # seconds; shorter is a hiccup
 MAX_PODS_READ = 5   # logs of an app with many copies
+SAME_CLOCK = 3      # seconds; the cluster tells its time in whole seconds, so less is no real difference
 CANNOT_START = {
     "ImagePullBackOff": "its image can't be downloaded",
     "InvalidImageName": "its image has an invalid name",
@@ -141,6 +142,7 @@ class KubernetesConnector:
         self._pods: dict[str, list[dict]] = {}              # instance -> its pods, from the last look
         self._stops: dict[tuple[str, str], int] = {}        # (pod, container) -> stops already reported
         self._ended_logs: dict[tuple[str, str, int], list[LogLine]] = {}
+        self._offset = self._clock_checked = 0.0
         self._live: dict[str, tuple[str, float]] = {}       # app -> (its release, live since)
 
     def full_name(self, app: str) -> str:
@@ -148,9 +150,23 @@ class KubernetesConnector:
 
     def connect(self) -> None:
         self.kubectl.connect()
+        self._check_clock()
 
     def now(self) -> float:
-        return time.time()
+        """By the cluster's clock, because it says when things happened."""
+        if not 0 <= time.time() - self._clock_checked < CLOCK_CHECK:
+            self._check_clock()
+        return time.time() + self._offset
+
+    def _check_clock(self) -> None:
+        self._clock_checked = asked = time.time()
+        try:
+            theirs = self.kubectl.cluster_time()
+        except KubectlError:
+            return  # out of reach: the next question says so
+        if theirs is not None:
+            difference = theirs + 0.5 - (asked + time.time()) / 2
+            self._offset = difference if abs(difference) > SAME_CLOCK else 0.0
 
     def _get(self, *args: str) -> Optional[dict]:
         try:

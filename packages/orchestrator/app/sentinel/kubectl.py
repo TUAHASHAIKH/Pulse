@@ -6,9 +6,12 @@ Runs `kubectl`, always against the one cluster chosen when Guard starts: a later
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
+from email.utils import parsedate_to_datetime
 from pathlib import Path
+from typing import Optional
 
 from app.sentinel.docker_connector import PlatformUnavailable
 
@@ -50,9 +53,21 @@ class Kubectl:
             raise PlatformUnavailable(str(e)) from e
 
     def call(self, *args: str, timeout: float = 15) -> str:
-        return self._run([f"--context={self.context}", f"--request-timeout={int(timeout)}s", *args], timeout + 5)
+        return self._run(self._questions(*args, timeout=timeout), timeout + 5)
+
+    def cluster_time(self) -> Optional[float]:
+        """What the cluster's clock says, in whole seconds. Every reply carries it; kubectl shows it when asked for details."""
+        details = self._ask(self._questions("get", "--raw", "/version", "-v=8", timeout=10), 15).stderr
+        date = re.search(r"\bDate: (\w{3}, \d\d \w{3} \d{4} \d\d:\d\d:\d\d GMT)", details)
+        return parsedate_to_datetime(date[1]).timestamp() if date else None
+
+    def _questions(self, *args: str, timeout: float) -> list[str]:
+        return [f"--context={self.context}", f"--request-timeout={int(timeout)}s", *args]
 
     def _run(self, args: list[str], timeout: float) -> str:
+        return self._ask(args, timeout).stdout
+
+    def _ask(self, args: list[str], timeout: float) -> subprocess.CompletedProcess:
         try:
             # in its own group: Ctrl+C stops Guard, not a rollback that has begun
             done = subprocess.run(
@@ -66,4 +81,4 @@ class Kubectl:
         if done.returncode:
             said = done.stderr.strip().splitlines() or [f"kubectl stopped with code {done.returncode}"]
             raise KubectlError(said[-1].strip()[:300])  # the lines before it are notes for kubectl's developers
-        return done.stdout
+        return done
