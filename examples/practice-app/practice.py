@@ -121,7 +121,7 @@ def build(client: docker.DockerClient, release: str) -> str:
 
 def remove(client: docker.DockerClient, name: str = NAME) -> None:
     """Also removes the copies that Guard put aside when it rolled back."""
-    for container in client.containers.list(all=True):
+    for container in client.containers.list(all=True, ignore_removed=True):
         if container.name != name and not container.name.startswith(f"{name}-pulse-replaced-"):
             continue
         if container.labels.get("pulse.practice") != "true":
