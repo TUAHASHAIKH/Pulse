@@ -578,6 +578,22 @@ def test_a_restart_that_only_helps_for_a_while(acting, age, pause, expected):
     assert second["status"] == ("needs_person" if age else "healing")
 
 
+def test_the_broken_release_is_deployed_again_right_after_the_rollback(acting):
+    """Guard said that the rollback did not help, although somebody had brought the broken release back."""
+    start, folder = acting
+    platform, guard, done = start()
+    broken = platform.state
+    run(platform, guard, 60)
+    assert done == ["restart", "roll_back"]
+    release = broken.release.model_copy(update={"created_at": platform.time})
+    platform.state = broken.model_copy(update={"instance": "c3", "release": release})
+    run(platform, guard, 30)
+    assert done == ["restart", "roll_back", "restart"]
+    first, second = sorted(saved(folder), key=lambda i: i["detected_at"])
+    assert first["status"] == "recovered" and [a["action"] for a in second["actions"]] == ["restart"]
+    assert "3 times" in second["timeline"][-1]["text"]  # and not one step more
+
+
 def test_an_app_that_freezes_again_and_again(acting):
     start, _ = acting
     platform, guard, done = start(restart_helps=True)

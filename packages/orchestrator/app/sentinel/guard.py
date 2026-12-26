@@ -187,8 +187,8 @@ class Guard:
     def _on_problem(self, app: _Watched, now: float, snapshot: Snapshot, problem: Problem, lines: list[LogLine]) -> None:
         incident = app.incident
         if incident:
-            known = [incident.release.image_id, incident.rolled_back_to.image_id if incident.rolled_back_to else ""]
-            if snapshot.release.image_id not in known:
+            expected = incident.rolled_back_to or incident.release
+            if snapshot.release.image_id != expected.image_id:  # also when somebody brings the broken one back
                 self._close(app, now, "A new release was deployed")
                 incident = None
         if incident is None:
