@@ -284,22 +284,23 @@ class Guard:
     def _collect(self, app: _Watched) -> None:
         """Write down how the action went."""
         incident, decision = app.incident, app.incident.decision
+        rolled_back = decision.action == Action.ROLL_BACK
         try:
             detail, worked = app.action.result(), True
         except ActionFailed as e:
-            detail, worked = str(e), False
+            detail, worked, rolled_back = str(e), False, e.rolled_back
         except Exception as e:
-            detail, worked = f"The action stopped unexpectedly, so please look at the app ({type(e).__name__}: {e})", False
+            detail, worked, rolled_back = f"The action stopped unexpectedly, so please look at the app ({type(e).__name__}: {e})", False, False
         app.action = None
         done = self.connector.now()
         incident.actions.append(ActionTaken(
             at=app.action_began, action=decision.action, worked=worked, seconds=round(done - app.action_began, 1), detail=detail,
         ))
+        if rolled_back:
+            incident.rolled_back_to = decision.target
         if not worked:
             self._ask_for_help(app, done, detail)
             return
-        if decision.action == Action.ROLL_BACK:
-            incident.rolled_back_to = decision.target
         self._start_checking(app, done, detail)
 
     def _start_checking(self, app: _Watched, at: float, what: str) -> None:

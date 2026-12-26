@@ -89,6 +89,10 @@ class Decision(BaseModel):
 class ActionFailed(Exception):
     """The action could not be carried out. The message says what state the app is in."""
 
+    def __init__(self, message: str, rolled_back: bool = False) -> None:
+        super().__init__(message)
+        self.rolled_back = rolled_back  # the earlier release is in place, but it does not work either
+
 
 class ActionTaken(BaseModel):
     at: float

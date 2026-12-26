@@ -333,6 +333,19 @@ def test_a_forgotten_or_stuck_release(world):
         KubernetesActions(cluster).roll_back(shot.instance, good)
 
 
+def test_a_rollback_that_does_not_get_ready_is_no_recovery(world):
+    """The earlier release fails too, for example because its database is down. The incident was closed as recovered."""
+    cluster, _, guard, _, folder = world
+    g = guard()
+    run(cluster, g, 130)
+    cluster.deploy(template("shop:bad"))
+    cluster.stuck = True
+    loop(cluster, g)
+    loop(cluster, g)
+    [i] = saved(folder)
+    assert (i["status"], i["rolled_back_to"]["image"], i["actions"][0]["worked"]) == ("needs_person", "shop:good", False)
+
+
 def test_settings_belong_to_the_release():
     changed = template()
     changed["spec"]["containers"][0]["env"] = [{"name": "A", "value": "1"}]

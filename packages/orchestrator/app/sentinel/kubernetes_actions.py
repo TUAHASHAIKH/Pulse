@@ -68,5 +68,5 @@ class KubernetesActions:
         try:
             self._wait(namespace, name)
         except KubectlError as e:
-            raise ActionFailed(f"It was rolled back to {what}, but that did not become ready: {e}") from e
+            raise ActionFailed(f"It was rolled back to {what}, but that did not become ready: {e}", rolled_back=True) from e
         return f"Rolled back to {what}. Kubernetes keeps the broken release in its history{problem}"
