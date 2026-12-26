@@ -56,14 +56,17 @@ class KubernetesActions:
             raise ActionFailed("Nothing was changed: Kubernetes no longer keeps that release")
         revision = max(_revision(s) for s in matches)
         try:
-            # first the note, which means nothing until that release is live
-            self._kubectl.call("annotate", f"deployment/{name}", "-n", namespace, f"{RESTORED}={target.image_id}", "--overwrite")
             self._kubectl.call("rollout", "undo", f"deployment/{name}", "-n", namespace, f"--to-revision={revision}")
         except KubectlError as e:
             raise ActionFailed(f"Kubernetes could not roll it back: {e}") from e
-        what = target.image or f"revision {revision}"
+        what, problem = target.image or f"revision {revision}", ""
+        try:
+            # only now: the undo also takes back the notes on the Deployment
+            self._kubectl.call("annotate", f"deployment/{name}", "-n", namespace, f"{RESTORED}={target.image_id}", "--overwrite")
+        except KubectlError as e:
+            problem = f". Guard could not note on it that it did this: {e}"
         try:
             self._wait(namespace, name)
         except KubectlError as e:
             raise ActionFailed(f"It was rolled back to {what}, but that did not become ready: {e}") from e
-        return f"Rolled back to {what}. Kubernetes keeps the broken release in its history"
+        return f"Rolled back to {what}. Kubernetes keeps the broken release in its history{problem}"

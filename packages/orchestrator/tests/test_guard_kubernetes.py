@@ -50,6 +50,7 @@ class Cluster:
             same = {"kind": "ReplicaSet", "spec": {"template": copy.deepcopy(new)}, "metadata": {
                 "uid": f"rs{len(self.sets)}", "creationTimestamp": iso(self.time), "annotations": {kc.REVISION: revision}, "ownerReferences": [{"uid": "d"}]}}
             self.sets.append(same)
+        same["metadata"]["annotations"] |= self.notes  # Kubernetes copies the Deployment's notes to its newest ReplicaSet
         self.pods = [self.pod(f"p{revision}", same["metadata"]["uid"], new)]
 
     def pod(self, name, owner, new):
@@ -91,7 +92,10 @@ class Cluster:
             self.deploy(new)
         if args[:2] == ("rollout", "undo"):
             wanted = args[-1].split("=")[1]
-            self.deploy(next(s for s in self.sets if s["metadata"]["annotations"][kc.REVISION] == wanted)["spec"]["template"])
+            old = next(s for s in self.sets if s["metadata"]["annotations"][kc.REVISION] == wanted)
+            # as kubectl does: the notes of that time come back too, and newer ones are gone
+            self.notes = {k: v for k, v in old["metadata"]["annotations"].items() if k not in (kc.REVISION, kc.REUSED)}
+            self.deploy(old["spec"]["template"])
         if args[:2] == ("rollout", "status") and self.stuck:
             raise KubectlError("timed out waiting for the condition")
         return ""
@@ -164,7 +168,39 @@ def test_crash_loop_is_rolled_back_and_recovers(world):
     [i] = saved(folder)
     assert (i["kind"], i["status"], i["actions"][0]["action"], i["rolled_back_to"]["image"]) == ("crash_loop", "recovered", "roll_back", "shop:good")
     assert (i["error"]["file"], i["error"]["line"], i["app"]) == ("/app/cart.js", 7, APP)
-    assert [c[0:2] for c in changes(cluster)] == [("annotate", "deployment/shop"), ("rollout", "undo")]
+    assert sorted(c[0:2] for c in changes(cluster)) == [("annotate", "deployment/shop"), ("rollout", "undo")]
+
+
+def test_a_good_release_is_not_blamed_after_guard_went_back_to_it(world):
+    """`kubectl rollout undo` takes back the notes on the Deployment, so Guard's own note was lost."""
+    cluster, connector, guard, _, folder = world
+    g = guard()
+    run(cluster, g, 130)
+    cluster.deploy(template("shop:bad"))
+    loop(cluster, g)
+    run(cluster, g, 130)
+    good = connector.snapshot(APP).release
+    assert good.image == "shop:good" and good.restored
+    loop(cluster, g)  # now it fails too, so the cause is somewhere else
+    latest = max(saved(folder), key=lambda i: i["detected_at"])
+    assert latest["status"] == "needs_person" and "already went back" in latest["decision"]["reason"]
+    assert g.store.standing(APP, good) == "good"
+
+
+def test_a_rollback_counts_even_if_guard_cannot_leave_its_note(world, monkeypatch):
+    cluster, connector, *_ = world
+    good = connector.snapshot(APP).release
+    cluster.deploy(template("shop:bad"))
+    real = cluster.call
+
+    def refuse(*args, **kwargs):
+        if args[0] == "annotate":
+            raise KubectlError("the server was busy")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(cluster, "call", refuse)
+    said = KubernetesActions(cluster).roll_back(connector.snapshot(APP).instance, good)
+    assert cluster.template["spec"]["containers"][0]["image"] == "shop:good"
+    assert "Rolled back to shop:good" in said and "the server was busy" in said
 
 
 def test_a_release_that_goes_live_again_is_new_again(world):
