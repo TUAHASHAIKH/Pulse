@@ -55,11 +55,14 @@ describe("starting and stopping", { skip, concurrency: 2 }, () => {
   });
 
   test("an orchestrator that never answers is not left running", async () => {
-    const folder = newFolder();
-    const program = `import os; open(r"${join(folder, "pid")}", "w").write(str(os.getpid()))\n` + ANSWERS.replace("STATUS", "500");
-    await assert.rejects(start(program, 6000), /did not answer/);
+    const pid = join(newFolder(), "pid");
+    const program = `import os; open(r"${pid}", "w").write(str(os.getpid()))\n` + ANSWERS.replace("STATUS", "500");
+    for (const limitMs of [6000, 30_000]) {
+      await assert.rejects(start(program, limitMs), /did not answer/);
+      if (existsSync(pid)) break; // on a busy computer it had not even begun
+    }
     await sleep(500);
-    assert.equal(alive(Number(readFileSync(join(folder, "pid"), "utf-8"))), false);
+    assert.equal(alive(Number(readFileSync(pid, "utf-8"))), false);
   });
 
   test("Pulse in the background outlives the command that started it", async () => {
