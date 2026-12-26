@@ -19,7 +19,9 @@ from app.validation.secret_scrub import scrub_log
 HEALTHY_FOR = 120       # no problem for this long: recovered, or a good release
 LOG_TAIL = 60           # lines kept with an incident
 MAX_ACTIONS, LIMIT_WINDOW = 3, 30 * 60  # per app
+BACK_AGAIN = 30 * 60    # in trouble again this soon: the restart only helped for a while
 MAX_WAIT = 60           # longest pause between attempts to reach the platform
+_ONLY_AGAIN = (Action.WAIT, Action.RESTART)  # the same release, started again
 
 
 class Connector(Protocol):
@@ -65,6 +67,7 @@ class _Watched:
         self.incident: Optional[Incident] = None
         self.last_kind = None
         self.acted_at = 0.0
+        self.eased: Optional[tuple[str, float, float]] = None  # a restart helped: (release, trouble since, over at)
         self.action: Optional[Future] = None  # an action that is still being carried out
         self.action_began = 0.0
         self.missing = False
@@ -201,8 +204,18 @@ class Guard:
             self._note(app, now, f"Also: {problem.title}")
         app.last_kind = problem.kind
 
+    def _first_decision(self, app: _Watched, snapshot: Snapshot, problem: Problem) -> Decision:
+        release, last_good = snapshot.release, self.store.last_good(app.name, snapshot.release)
+        decision = decide(problem, release, last_good, snapshot.running or snapshot.restarting)
+        if decision.action in _ONLY_AGAIN and app.eased:
+            # a slow leak looks recovered after every restart, and would go on like that for ever
+            release_id, began, over = app.eased
+            if release_id == release.image_id and problem.since - over <= BACK_AGAIN:
+                return after_failure(decision.action, problem.model_copy(update={"since": began}), release, last_good)
+        return decision
+
     def _open(self, app: _Watched, now: float, snapshot: Snapshot, problem: Problem, lines: list[LogLine]) -> None:
-        decision = decide(problem, snapshot.release, self.store.last_good(app.name, snapshot.release), snapshot.running or snapshot.restarting)
+        decision = self._first_decision(app, snapshot, problem)
         if is_recent(problem, snapshot.release):
             try:
                 self.store.blame(app.name, snapshot.release)
@@ -317,6 +330,8 @@ class Guard:
 
     def _close(self, app: _Watched, now: float, why: str) -> None:
         incident = app.incident
+        if incident.status == "healing" and incident.decision.action in _ONLY_AGAIN:
+            app.eased = (incident.release.image_id, incident.started_at, now)
         incident.status = "recovered"
         incident.recovered_at = now
         incident.timeline.append(TimelineEntry(at=now, text=why))

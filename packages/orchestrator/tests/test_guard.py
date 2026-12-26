@@ -454,6 +454,7 @@ class FakeActions:
             raise ActionFailed("The app was put back as it was: broken")
         release = target.model_copy(update={"created_at": self.platform.time, "restored": True})
         self.platform.state = self.platform.state.model_copy(update={"instance": f"r{len(self.done)}", "release": release})
+        self.platform.crashes = []  # a new container has its own events
         self._settle(self.rollback_helps)
         return "Rolled back"
 
@@ -518,9 +519,9 @@ def test_no_rollback_after_a_database_change(acting):
 def test_at_most_three_actions_in_half_an_hour(acting):
     start, folder = acting
     platform, guard, done = start(restart_helps=True)
-    for _ in range(5):  # it recovers each time, then fails again
+    for n in range(5):  # one bad release after the other; each recovers
+        platform.state = snap(instance=f"b{n}", image=f"img-bad{n}", created=platform.time, health="unhealthy")
         run(platform, guard, 150)
-        platform.state = platform.state.model_copy(update={"health": "unhealthy"})
     assert done == ["restart"] * 3
     assert any(i["status"] == "needs_person" for i in saved(folder))
 
@@ -555,6 +556,35 @@ def test_out_of_memory_again_after_docker_restarted_it(acting):
     platform.crashes = [Exit(at=platform.time + 1, code=137, out_of_memory=True)]
     run(platform, guard, 30)
     assert done == ["roll_back"]
+
+
+@pytest.mark.parametrize("age, pause, expected", [
+    (0, 240, ["roll_back"]),        # soon after the release: go back to the good one
+    (20 * 60, 240, []),             # an older release: a person has to look
+    (0, 45 * 60, []),               # long ago: a restart is worth another try
+])
+def test_a_restart_that_only_helps_for_a_while(acting, age, pause, expected):
+    """A slow leak is quiet for two minutes after every restart. It looked recovered each time and was never rolled back."""
+    start, folder = acting
+    platform, guard, done = start()
+    platform.state.health = "healthy"
+    run(platform, guard, age)
+    for wait in (pause, 60):
+        platform.crashes = [Exit(at=platform.time + 1, code=137, out_of_memory=True)]
+        run(platform, guard, wait)
+    assert done == expected
+    first, second = sorted(saved(folder), key=lambda i: i["detected_at"])
+    assert first["status"] == "recovered"
+    assert second["status"] == ("needs_person" if age else "healing")
+
+
+def test_an_app_that_freezes_again_and_again(acting):
+    start, _ = acting
+    platform, guard, done = start(restart_helps=True)
+    run(platform, guard, 180)
+    platform.state = platform.state.model_copy(update={"health": "unhealthy"})
+    run(platform, guard, 30)
+    assert done == ["restart", "roll_back"]
 
 
 def test_other_apps_are_watched_while_one_is_being_healed(tmp_path):
